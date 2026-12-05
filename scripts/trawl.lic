@@ -4,7 +4,8 @@
 Mana Trawling at Nyessem.
 
 Prefers redeemed aevarch; withdraws 1 entry when needed and keeps
-waggling until entries are exhausted.
+waggling until entries are exhausted. If mind is 90%+ full, waits
+2 minutes and rechecks before the next waggle.
 
 Run this in a Mana Trawl pool room (the robe-draped trawl-caster room
 is fine — typically [Nyessem, Fire-lit Caverns - 36685]). Boxes are
@@ -28,9 +29,12 @@ https://gswiki.play.net/Mana_Trawl
           game: Gemstone
           tags: inquisitor, mana trawl, aevarch, nyessem
       required: Lich >= 5.12.0
-       version: 0.2.1
+       version: 0.2.2
 
   changelog:
+    0.2.2 (2026-12-05)
+      - if mind is 90%+ full, wait 2 minutes and recheck before each
+        waggle run
     0.2.1 (2026-12-05)
       - auto-trade: go open into Dark Cave 36702 for the girl, go open
         back, then return to the waggle room
@@ -48,6 +52,8 @@ module Trawl
   TRAWL_ROOMS = [36683, 36684, 36685, 36686].freeze
   ENTRANCE_ROOM = 36683  # Indigo Pools — jagged opening to the cave
   TRADE_ROOM    = 36702  # Dark Cave — tall lanky pale girl
+  MIND_WAIT_PCT = 90     # pause before next waggle when mind is this full
+  MIND_WAIT_SECS = 120
   # Junk nouns worth trading for aevit (keep vissi / extractors in cloak)
   TRADE_NOUNS = [
     'fish flakes', 'kelp', 'formation', 'oceanborn', 'nubblefin',
@@ -197,7 +203,15 @@ module Trawl
     Trawl.leave_trade_cave(return_room)
   end
 
+  def self.wait_for_mind
+    while percentmind >= MIND_WAIT_PCT
+      Trawl.story("Mind at #{percentmind}% (>= #{MIND_WAIT_PCT}%) — waiting #{MIND_WAIT_SECS / 60} minutes before next run.")
+      sleep MIND_WAIT_SECS
+    end
+  end
+
   def self.waggle_pool
+    Trawl.wait_for_mind
     waitrt?
     result = dothistimeout 'waggle pool', 15, WAGGLE_HIT
 
