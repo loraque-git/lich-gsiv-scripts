@@ -4,8 +4,9 @@
 Mana Trawling at Nyessem.
 
 Prefers redeemed aevarch; withdraws 1 entry when needed and keeps
-waggling until entries are exhausted. If mind is 90%+ full, waits
-2 minutes and rechecks before the next waggle.
+waggling until entries are exhausted. If mind is over 90% full at
+the start of a run (script start or new aevarch), waits 2 minutes
+and rechecks before waggling.
 
 Run this in a Mana Trawl pool room (the robe-draped trawl-caster room
 is fine — typically [Nyessem, Fire-lit Caverns - 36685]). Boxes are
@@ -29,9 +30,12 @@ https://gswiki.play.net/Mana_Trawl
           game: Gemstone
           tags: inquisitor, mana trawl, aevarch, nyessem
       required: Lich >= 5.12.0
-       version: 0.2.2
+       version: 0.2.3
 
   changelog:
+    0.2.3 (2026-12-05)
+      - mind wait only when over 90%, and only at run start / new
+        aevarch (not before every waggle); match failed-waggle line
     0.2.2 (2026-12-05)
       - if mind is 90%+ full, wait 2 minutes and recheck before each
         waggle run
@@ -52,7 +56,7 @@ module Trawl
   TRAWL_ROOMS = [36683, 36684, 36685, 36686].freeze
   ENTRANCE_ROOM = 36683  # Indigo Pools — jagged opening to the cave
   TRADE_ROOM    = 36702  # Dark Cave — tall lanky pale girl
-  MIND_WAIT_PCT = 90     # pause before next waggle when mind is this full
+  MIND_WAIT_PCT = 90     # pause at run start when mind is above this %
   MIND_WAIT_SECS = 120
   # Junk nouns worth trading for aevit (keep vissi / extractors in cloak)
   TRADE_NOUNS = [
@@ -71,6 +75,7 @@ module Trawl
     /The shards fold inward, glowing brighter with each beat, until a solid shape rests where chaos once drifted, perfectly balanced, perfectly still\./,
     /You begin to waggle instinctively, as if remembering a song written in your bones\./,
     /The fragments spiral, obedient to your gesture\./,
+    /You waggle with intent, but the fragments resist/,
     /You don't have a valid aevarch to play this game!/
   )
 
@@ -132,6 +137,7 @@ module Trawl
       result = dothistimeout 'event entries inquisitor 1', 10,
         /You grab a wisp of prismatic aevarch|You don't have that many entries/
       if result =~ /You grab a wisp of prismatic aevarch/
+        Trawl.wait_for_mind
         Trawl.waggle_pool
       elsif result =~ /You don't have that many entries/
         Trawl.story('No more Inquisitor aevarch entries — done.')
@@ -204,14 +210,14 @@ module Trawl
   end
 
   def self.wait_for_mind
-    while percentmind >= MIND_WAIT_PCT
-      Trawl.story("Mind at #{percentmind}% (>= #{MIND_WAIT_PCT}%) — waiting #{MIND_WAIT_SECS / 60} minutes before next run.")
+    # Strictly above threshold so a mind bar parked on 90% still fishes.
+    while percentmind.to_i > MIND_WAIT_PCT
+      Trawl.story("Mind at #{percentmind}% (> #{MIND_WAIT_PCT}%) — waiting #{MIND_WAIT_SECS / 60} minutes before next run.")
       sleep MIND_WAIT_SECS
     end
   end
 
   def self.waggle_pool
-    Trawl.wait_for_mind
     waitrt?
     result = dothistimeout 'waggle pool', 15, WAGGLE_HIT
 
@@ -222,7 +228,7 @@ module Trawl
 
     if result =~ /You don't have a valid aevarch to play this game!/
       Trawl.aevarch
-    elsif result =~ /consolation aevit into your pocket/
+    elsif result =~ /consolation aevit into your pocket|You waggle with intent, but the fragments resist/
       Trawl.waggle_pool
     elsif result =~ /handing you a consolation prize|hand you a faintly humming container|passing you a box in exchange|offers you a token package|hands you a box in quiet recognition|eases the flawless creation into a saltglass-lined box|The shards fold inward|You begin to waggle instinctively|The fragments spiral/
       Trawl.empty_box
@@ -244,5 +250,6 @@ module Trawl
   end
 
   Trawl.story("Mana Trawl running in room #{Room.current.id}; dumping boxes into my #{Trawl.sack}.")
+  Trawl.wait_for_mind
   Trawl.waggle_pool
 end
