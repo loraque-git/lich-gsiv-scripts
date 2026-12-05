@@ -252,6 +252,83 @@ module Trawl
     end
   end
 
+  # Stow the non-box hand into the sack so GET from box has a free hand.
+  def self.ensure_free_hand_for_box
+    return true if Trawl.free_hand?
+    hand = Trawl.non_box_hand
+    return false unless hand
+    Trawl.put_in_sack(hand)
+    Trawl.free_hand?
+  end
+
+  def self.put_in_sack(obj)
+    return :empty unless obj && !Trawl.hand_empty?(obj)
+    dest = Trawl.sack
+    result = dothistimeout "put ##{obj.id} in my #{dest}", 6,
+      /You put|You place|but nothing will fit|There is no more room|What were you referring to|I could not find/
+    if result =~ /nothing will fit|no more room/
+      if Trawl.auto_trade?
+        Trawl.story('Cloak/sack full — trading with the girl to free space.')
+        Trawl.trade_junk
+        result = dothistimeout "put ##{obj.id} in my #{dest}", 6,
+          /You put|You place|but nothing will fit|There is no more room|What were you referring to|I could not find/
+      end
+      if result =~ /nothing will fit|no more room/
+        Trawl.story("Cloak/sack still full after trade — free some space, then ;unpause trawl.")
+        Script.pause
+        result = dothistimeout "put ##{obj.id} in my #{dest}", 6,
+          /You put|You place|but nothing will fit|There is no more room|What were you referring to|I could not find/
+      end
+    end
+    result =~ /You put|You place/ ? :ok : :fail
+  end
+
+  # Pull every prize out of the open held box into the sack (item-by-item).
+  def self.drain_open_box
+    dest = Trawl.sack
+    moved = false
+
+    12.times do
+      break unless Trawl.holding_box?
+      break unless Trawl.ensure_free_hand_for_box
+
+      Trawl.refresh_container_contents('box')
+      box = [GameObj.right_hand, GameObj.left_hand].find { |h| Trawl.box_hand?(h) }
+      contents = (box && box.contents) ? box.contents.to_a.compact : []
+
+      got = nil
+      if contents.any?
+        item = contents.first
+        got = dothistimeout "get ##{item.id} from my box", 5,
+          /You remove|You get|Get what\?|I could not find|What were you referring to|is closed/
+      end
+      if got.nil? || got =~ /Get what\?|I could not find|What were you referring to/
+        got = dothistimeout 'get from my box', 5,
+          /You remove|You get|Get what\?|I could not find|What were you referring to|is closed|There is nothing/
+      end
+
+      break if got.nil? || got =~ /Get what\?|I could not find|What were you referring to|There is nothing/
+
+      prize = Trawl.non_box_hand
+      unless prize
+        sleep 0.2
+        prize = Trawl.non_box_hand
+      end
+      break unless prize
+
+      status = Trawl.put_in_sack(prize)
+      if status == :ok
+        moved = true
+      else
+        Trawl.story("Could not stow #{prize.name} into my #{dest} — pausing.")
+        Script.pause
+      end
+      waitrt?
+    end
+
+    moved
+  end
+
   # Empty every saltglass box in hand. Returns true if at least one emptied.
   def self.empty_held_boxes
     emptied_any = false
@@ -269,29 +346,12 @@ module Trawl
         break
       end
 
-      dest = Trawl.sack
-      emptied = dothistimeout "empty my box in my #{dest}", 10,
-        /everything falls in quite nicely|but nothing will fit|What were you referring to|I could not find/
-
-      if emptied =~ /but nothing will fit/
-        if Trawl.auto_trade?
-          Trawl.story('Cloak/sack full — trading junk with the girl to free space.')
-          # Leave crowded-open cave first if we stepped in only to open.
-          if open_room
-            Trawl.leave_trade_cave(open_room)
-            open_room = nil
-          end
-          Trawl.trade_junk
-          emptied = dothistimeout "empty my box in my #{dest}", 10,
-            /everything falls in quite nicely|but nothing will fit|What were you referring to|I could not find/
-        end
-        if emptied =~ /but nothing will fit/
-          Trawl.story("Cloak/sack still full after trade — free some space, then ;unpause trawl.")
-          Script.pause
-          next
-        end
+      # Leave crowded-open cave before trading if put_in_sack needs space.
+      if open_room && Trawl.auto_trade?
+        # stay until drain done unless put needs trade — put_in_sack handles trade
       end
 
+      emptied_any = true if Trawl.drain_open_box
       waitrt?
       Trawl.throw_held_box
       emptied_any = true
