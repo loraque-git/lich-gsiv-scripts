@@ -432,7 +432,24 @@ module Trawl
     npc = Trawl.trade_npc
     cmd = npc ? "ask ##{npc.id} about trade" : 'ask girl about trade'
     dothistimeout cmd, 5,
-      /aevit|trade|takes|accepts|strange look|Who are you trying to ask|confirm|Please confirm/
+      /aevit|trade|takes|accepts|strange look|Who are you trying to ask|confirm|Please confirm|puzzlement|hold the item|If you don't like|exchange them/
+  end
+
+  # Offer the held item twice (confirm). Returns :traded, :refused, or :error.
+  def self.trade_held_item
+    first = Trawl.ask_trade
+    if first =~ /Please confirm|confirm you want to trade/
+      second = Trawl.ask_trade
+      return :traded if second =~ /hands you|aevit/ || Trawl.hand_empty?(GameObj.right_hand) && Trawl.hand_empty?(GameObj.left_hand)
+      return :traded if second =~ /Please confirm/ && Trawl.hand_empty?(Trawl.non_box_hand)
+    end
+    return :refused if first =~ /puzzlement|hold the item|If you don't like|strange look|Who are you trying/
+    return :refused if first.nil?
+
+    # Still holding after the ask cycle — she did not take it.
+    held = Trawl.non_box_hand
+    return :traded unless held
+    :refused
   end
 
   def self.trade_junk
@@ -452,24 +469,55 @@ module Trawl
       return
     end
 
-    Trawl.story("Trading junk with #{npc.name} in Dark Cave.")
+    Trawl.story("Trading cloak prizes with #{npc.name} in Dark Cave.")
     traded = false
-    TRADE_NOUNS.each do |noun|
-      loop do
-        got = dothistimeout "get my #{noun} from my #{Trawl.sack}", 3,
-          /You remove|You grab|Get what\?|I could not find|What were you referring to/
-        break if got.nil? || got =~ /Get what\?|I could not find|What were you referring to/
+    refused = 0
+    dest = Trawl.sack
 
-        2.times { Trawl.ask_trade }
+    40.times do
+      Trawl.refresh_container_contents(dest)
+      sack = Trawl.sack_obj
+      contents = (sack && sack.contents) ? sack.contents.to_a.compact : []
+      candidates = contents.reject { |o| Trawl.keep_item?(o) || Trawl.skip_trade_id?(o.id) }
+      break if candidates.empty?
+
+      item = candidates.first
+      got = dothistimeout "get ##{item.id} from my #{dest}", 4,
+        /You remove|You grab|Get what\?|I could not find|What were you referring to/
+      if got.nil? || got =~ /Get what\?|I could not find|What were you referring to/
+        Trawl.mark_untradeable(item.id)
+        refused += 1
+        next
+      end
+
+      held = Trawl.non_box_hand
+      unless held
+        sleep 0.2
+        held = Trawl.non_box_hand
+      end
+      unless held
+        Trawl.mark_untradeable(item.id)
+        refused += 1
+        next
+      end
+
+      outcome = Trawl.trade_held_item
+      if outcome == :traded
         traded = true
-        hand = GameObj.right_hand
-        if hand && hand.name !~ /Empty/i && hand.name !~ /box/i
-          fput "put ##{hand.id} in my #{Trawl.sack}"
-          break
-        end
+      else
+        Trawl.mark_untradeable(held.id)
+        refused += 1
+        fput "put ##{held.id} in my #{dest}"
+        sleep 0.2
       end
     end
-    Trawl.story(traded ? 'Finished trading junk.' : 'No tradeable junk found in cloak.')
+
+    msg = if traded
+            refused.positive? ? "Finished trading (skipped #{refused} untradeable)." : 'Finished trading prizes.'
+          else
+            refused.positive? ? "No trades — #{refused} item(s) refused or kept." : 'No tradeable prizes found in cloak.'
+          end
+    Trawl.story(msg)
 
     Trawl.leave_trade_cave(return_room)
   end
