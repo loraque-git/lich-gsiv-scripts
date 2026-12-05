@@ -80,6 +80,46 @@ module Trawl
     GameObj.npcs.find { |n| n.name =~ /girl|lanky|fisher/i }
   end
 
+  def self.go2_room(room_id)
+    return if Room.current.id == room_id
+    Script.run('go2', room_id.to_s)
+    wait_while { Script.running?('go2') }
+  end
+
+  def self.enter_trade_cave
+    return true if Room.current.id == TRADE_ROOM
+
+    Trawl.go2_room(ENTRANCE_ROOM)
+    unless Room.current.id == ENTRANCE_ROOM
+      Trawl.story("Could not reach fishing entrance #{ENTRANCE_ROOM} (at #{Room.current.id}).")
+      return false
+    end
+
+    moved = dothistimeout 'go open', 8, /Dark Cave|Indigo Pools|You can't go|What were you referring to/
+    sleep 0.3
+    unless Room.current.id == TRADE_ROOM
+      Trawl.story("go open into Dark Cave failed (#{moved.inspect}; room #{Room.current.id}).")
+      return false
+    end
+    true
+  end
+
+  def self.leave_trade_cave(return_room)
+    if Room.current.id == TRADE_ROOM
+      dothistimeout 'go open', 8, /Indigo Pools|Dark Cave|You can't go|What were you referring to/
+      sleep 0.3
+    end
+
+    dest = return_room || ENTRANCE_ROOM
+    dest = ENTRANCE_ROOM unless TRAWL_ROOMS.include?(dest)
+    Trawl.go2_room(dest) unless Room.current.id == dest
+
+    unless TRAWL_ROOMS.include?(Room.current.id)
+      Trawl.story("Back from trade but not in a pool room (#{Room.current.id}) — pausing.")
+      Script.pause
+    end
+  end
+
   def self.aevarch
     result = dothistimeout 'get my aevarch', 10, /Get what\?|You remove|You discreetly remove|You already have that/
     if result =~ /Get what\?/
@@ -120,12 +160,21 @@ module Trawl
   end
 
   def self.trade_junk
-    npc = Trawl.trade_npc
-    unless npc
-      Trawl.story('Trade NPC (fishing girl) not in this room — junk left in cloak. Trawl-caster will not trade.')
+    return_room = Room.current.id
+
+    unless Trawl.enter_trade_cave
+      Trawl.leave_trade_cave(return_room)
       return
     end
 
+    npc = Trawl.trade_npc
+    unless npc
+      Trawl.story('Trade NPC (fishing girl) missing in Dark Cave — junk left in cloak.')
+      Trawl.leave_trade_cave(return_room)
+      return
+    end
+
+    Trawl.story("Trading junk with #{npc.name} in Dark Cave.")
     TRADE_NOUNS.each do |noun|
       loop do
         got = dothistimeout "get my #{noun} from my #{Trawl.sack}", 3,
@@ -134,7 +183,7 @@ module Trawl
 
         2.times do
           dothistimeout "ask ##{npc.id} about trade", 5,
-            /aevit|trade|takes|accepts|strange look|Who are you trying to ask/
+            /aevit|trade|takes|accepts|strange look|Who are you trying to ask|confirm/
         end
         # If still holding junk after failed trade, put it back
         hand = GameObj.right_hand
@@ -144,6 +193,8 @@ module Trawl
         end
       end
     end
+
+    Trawl.leave_trade_cave(return_room)
   end
 
   def self.waggle_pool
