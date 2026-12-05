@@ -11,6 +11,8 @@ and rechecks before waggling.
 Run this in a Mana Trawl pool room (the robe-draped trawl-caster room
 is fine — typically [Nyessem, Fire-lit Caverns - 36685]). Boxes are
 emptied into your cloak (or Vars.eventsack) with no look-in loop.
+Ground boxes ("at your feet") are picked up first. Hands are cleared
+before withdrawing a new aevarch.
 
 Auto-trade (optional): walks to the fishing entrance (36683), goes
 open into the Dark Cave (36702) where the tall/pale/lanky girl trades
@@ -30,9 +32,13 @@ https://gswiki.play.net/Mana_Trawl
           game: Gemstone
           tags: inquisitor, mana trawl, aevarch, nyessem
       required: Lich >= 5.12.0
-       version: 0.2.3
+       version: 0.2.4
 
   changelog:
+    0.2.4 (2026-12-05)
+      - fix box handling: delayed awards after fragments-resist, ground
+        boxes at your feet, crowded-room open, free hands before entry
+        withdraw; use exit instead of Script.exit; pause on full cloak
     0.2.3 (2026-12-05)
       - mind wait only when over 90%, and only at run start / new
         aevarch (not before every waggle); match failed-waggle line
@@ -61,21 +67,34 @@ module Trawl
   # Junk nouns worth trading for aevit (keep vissi / extractors in cloak)
   TRADE_NOUNS = [
     'fish flakes', 'kelp', 'formation', 'oceanborn', 'nubblefin',
-    'trenchling', 'gloomfish', 'gloopfish', 'brinefish', 'puffer'
+    'trenchling', 'gloomfish', 'gloopfish', 'brinefish', 'puffer',
+    'mudgill', 'gobblet', 'kelp'
   ].freeze
 
-  WAGGLE_HIT = Regexp.union(
-    /consolation aevit into your pocket/,
+  BOX_AWARD = Regexp.union(
     /handing you a consolation prize/,
     /hand you a faintly humming container as acknowledgment/,
     /passing you a box in exchange/,
     /offers you a token package in its place/,
     /hands you a box in quiet recognition/,
-    /eases the flawless creation into a saltglass-lined box and presents it to you/,
-    /The shards fold inward, glowing brighter with each beat, until a solid shape rests where chaos once drifted, perfectly balanced, perfectly still\./,
-    /You begin to waggle instinctively, as if remembering a song written in your bones\./,
-    /The fragments spiral, obedient to your gesture\./,
+    /tosses a saltglass-lined box at your feet/,
+    /eases the flawless creation into a saltglass-lined box and presents it to you/
+  )
+
+  # Soft success / miss lines that may arrive before a delayed box award
+  WAGGLE_PENDING = Regexp.union(
     /You waggle with intent, but the fragments resist/,
+    /Your waggle steadies into rhythm/,
+    /The waggle feels right this time/,
+    /The fragments (?:pull inward|respond immediately|join reluctantly|nudge together|spiral)/,
+    /The shards fold inward/,
+    /You begin to waggle instinctively/
+  )
+
+  WAGGLE_HIT = Regexp.union(
+    BOX_AWARD,
+    WAGGLE_PENDING,
+    /consolation aevit into your pocket/,
     /You don't have a valid aevarch to play this game!/
   )
 
@@ -83,8 +102,20 @@ module Trawl
     (Vars.eventsack.to_s.strip.empty? ? 'cloak' : Vars.eventsack.to_s.strip)
   end
 
+  def self.auto_trade?
+    Vars.auto_trade.to_s =~ /^(true|yes|on|1)$/i
+  end
+
   def self.story(msg)
     echo "[lich] #{msg}"
+  end
+
+  def self.box_hand?(hand)
+    hand && hand.name !~ /Empty/i && hand.noun.to_s =~ /^box$/i
+  end
+
+  def self.holding_box?
+    Trawl.box_hand?(GameObj.right_hand) || Trawl.box_hand?(GameObj.left_hand)
   end
 
   def self.trade_npc
@@ -131,44 +162,146 @@ module Trawl
     end
   end
 
+  def self.open_held_box
+    result = dothistimeout 'open my box', 8,
+      /You open a saltglass-lined box|That is already open|What were you referring to|I could not find|less crowded|That is closed/
+
+    if result =~ /less crowded/
+      here = Room.current.id
+      Trawl.story('Room too crowded to open box — stepping into Dark Cave.')
+      if Trawl.enter_trade_cave
+        result = dothistimeout 'open my box', 8,
+          /You open a saltglass-lined box|That is already open|What were you referring to|I could not find|less crowded|That is closed/
+        unless result =~ /You open a saltglass-lined box|That is already open/
+          result = dothistimeout 'open my other box', 5,
+            /You open a saltglass-lined box|That is already open|What were you referring to|I could not find/
+        end
+        return [result, here]
+      end
+    end
+
+    unless result =~ /You open a saltglass-lined box|That is already open/
+      result = dothistimeout 'open my other box', 5,
+        /You open a saltglass-lined box|That is already open|What were you referring to|I could not find/
+    end
+    [result, nil]
+  end
+
+  def self.throw_held_box
+    tossed = dothistimeout 'throw my box', 5,
+      /You throw away your box|You must be holding|What were you referring to|I could not find/
+    if tossed =~ /You must be holding|What were you referring to|I could not find/
+      dothistimeout 'throw other box', 5,
+        /You throw away your box|You must be holding|What were you referring to|I could not find/
+    end
+    # leftover on ground from a failed throw
+    if Trawl.holding_box?
+      fput 'drop my box'
+    end
+  end
+
+  # Empty every saltglass box in hand. Returns true if at least one emptied.
+  def self.empty_held_boxes
+    emptied_any = false
+    open_room = nil
+
+    6.times do
+      break unless Trawl.holding_box?
+
+      result, crowded_return = Trawl.open_held_box
+      open_room ||= crowded_return
+
+      unless result =~ /You open a saltglass-lined box|That is already open/
+        Trawl.story("Could not open held box (#{result.inspect}) — pausing.")
+        Script.pause
+        break
+      end
+
+      dest = Trawl.sack
+      emptied = dothistimeout "empty my box in my #{dest}", 10,
+        /everything falls in quite nicely|but nothing will fit|What were you referring to|I could not find/
+      if emptied =~ /but nothing will fit/
+        Trawl.story("Cloak/sack full — free some space, then ;unpause trawl.")
+        Script.pause
+        next
+      end
+
+      waitrt?
+      Trawl.throw_held_box
+      emptied_any = true
+    end
+
+    Trawl.leave_trade_cave(open_room) if open_room
+    emptied_any
+  end
+
+  # Pick up ground boxes, empty everything held. Returns true if work done.
+  def self.salvage_boxes
+    did_work = false
+
+    6.times do
+      Trawl.empty_held_boxes && (did_work = true)
+
+      got = dothistimeout 'get box', 3,
+        /You pick up a saltglass-lined box|Get what\?|You need a free hand|I could not find|What were you referring to/
+      break if got.nil? || got =~ /Get what\?|I could not find|What were you referring to/
+
+      if got =~ /You need a free hand/
+        break unless Trawl.empty_held_boxes
+        did_work = true
+        next
+      end
+
+      did_work = true
+    end
+
+    Trawl.empty_held_boxes && (did_work = true)
+    did_work
+  end
+
+  def self.stow_non_box_hands
+    [GameObj.right_hand, GameObj.left_hand].each do |hand|
+      next unless hand && hand.name !~ /Empty/i
+      next if Trawl.box_hand?(hand)
+      next if hand.name =~ /aevarch/i
+      fput "put ##{hand.id} in my #{Trawl.sack}"
+      sleep 0.2
+    end
+  end
+
   def self.aevarch
+    Trawl.salvage_boxes
+    Trawl.stow_non_box_hands
+
     result = dothistimeout 'get my aevarch', 10, /Get what\?|You remove|You discreetly remove|You already have that/
     if result =~ /Get what\?/
       result = dothistimeout 'event entries inquisitor 1', 10,
-        /You grab a wisp of prismatic aevarch|You don't have that many entries/
+        /You grab a wisp of prismatic aevarch|You don't have that many entries|You need a free hand to create event entries/
+      if result =~ /You need a free hand to create event entries/
+        Trawl.story('Hands full — clearing boxes/items before withdrawing an entry.')
+        Trawl.salvage_boxes
+        Trawl.stow_non_box_hands
+        result = dothistimeout 'event entries inquisitor 1', 10,
+          /You grab a wisp of prismatic aevarch|You don't have that many entries|You need a free hand to create event entries/
+      end
       if result =~ /You grab a wisp of prismatic aevarch/
         Trawl.wait_for_mind
         Trawl.waggle_pool
       elsif result =~ /You don't have that many entries/
         Trawl.story('No more Inquisitor aevarch entries — done.')
-        Script.exit
+        exit
+      elsif result =~ /You need a free hand/
+        Trawl.story('Still need a free hand to withdraw an entry — pausing.')
+        Script.pause
+        Trawl.aevarch
       else
         Trawl.story("Could not withdraw an aevarch entry (#{result.inspect}).")
-        Script.exit
+        exit
       end
     elsif result =~ /You remove|You discreetly remove|You already have that/
       fput 'redeem my aevarch'
       Trawl.aevarch
     end
-  end
-
-  def self.empty_box
-    result = dothistimeout 'open my box', 10, /You open a saltglass-lined box|What were you referring to|I could not find/
-    return Trawl.waggle_pool unless result =~ /You open a saltglass-lined box/
-
-    dest = Trawl.sack
-    emptied = dothistimeout "empty my box in my #{dest}", 10,
-      /everything falls in quite nicely|but nothing will fit|What were you referring to|I could not find/
-    if emptied =~ /but nothing will fit/
-      Trawl.story("Cloak/sack full — empty some space, then ;trawl again.")
-      Script.exit
-    end
-
-    waitrt?
-    fput 'drop my box'
-
-    Trawl.trade_junk if Vars.auto_trade.to_s =~ /^(true|yes|on|1)$/i
-    Trawl.waggle_pool
   end
 
   def self.trade_junk
@@ -197,7 +330,6 @@ module Trawl
           dothistimeout "ask ##{npc.id} about trade", 5,
             /aevit|trade|takes|accepts|strange look|Who are you trying to ask|confirm/
         end
-        # If still holding junk after failed trade, put it back
         hand = GameObj.right_hand
         if hand && hand.name !~ /Empty/i && hand.name !~ /box/i
           fput "put ##{hand.id} in my #{Trawl.sack}"
@@ -210,7 +342,6 @@ module Trawl
   end
 
   def self.wait_for_mind
-    # Strictly above threshold so a mind bar parked on 90% still fishes.
     while percentmind.to_i > MIND_WAIT_PCT
       Trawl.story("Mind at #{percentmind}% (> #{MIND_WAIT_PCT}%) — waiting #{MIND_WAIT_SECS / 60} minutes before next run.")
       sleep MIND_WAIT_SECS
@@ -223,33 +354,41 @@ module Trawl
 
     if result.nil?
       Trawl.story('Waggle timed out — retrying.')
+      Trawl.salvage_boxes
       return Trawl.waggle_pool
     end
 
     if result =~ /You don't have a valid aevarch to play this game!/
-      Trawl.aevarch
-    elsif result =~ /consolation aevit into your pocket|You waggle with intent, but the fragments resist/
-      Trawl.waggle_pool
-    elsif result =~ /handing you a consolation prize|hand you a faintly humming container|passing you a box in exchange|offers you a token package|hands you a box in quiet recognition|eases the flawless creation into a saltglass-lined box|The shards fold inward|You begin to waggle instinctively|The fragments spiral/
-      Trawl.empty_box
-    else
-      Trawl.story("Unknown waggle result — pausing. Messaging: #{result}")
-      Script.pause
+      return Trawl.aevarch
     end
+
+    # Fail/success flavor can arrive before the delayed box award line.
+    if result =~ WAGGLE_PENDING || result =~ BOX_AWARD
+      waitrt?
+      sleep 0.6 if result =~ /fragments resist|Your waggle|The waggle feels|The fragments|shards fold|begin to waggle/
+    end
+
+    had_boxes = Trawl.salvage_boxes
+    if had_boxes && Trawl.auto_trade?
+      Trawl.trade_junk
+    end
+
+    Trawl.waggle_pool
   end
 
   fput 'FLAG SORTEDVIEW OFF'
 
   unless TRAWL_ROOMS.include?(Room.current.id)
-    Trawl.story("Not a Mana Trawl pool room (need one of #{TRAWL_ROOMS.join(', ')}, e.s. 36685 with the trawl-caster).")
-    Script.exit
+    Trawl.story("Not a Mana Trawl pool room (need one of #{TRAWL_ROOMS.join(', ')}, e.g. 36685 with the trawl-caster).")
+    exit
   end
 
-  unless Vars.auto_trade.to_s =~ /^(true|yes|on|1)$/i
+  unless Trawl.auto_trade?
     Vars.eventsack = 'cloak' if Vars.eventsack.to_s.strip.empty?
   end
 
   Trawl.story("Mana Trawl running in room #{Room.current.id}; dumping boxes into my #{Trawl.sack}.")
+  Trawl.salvage_boxes
   Trawl.wait_for_mind
   Trawl.waggle_pool
 end
