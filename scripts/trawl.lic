@@ -149,11 +149,13 @@ module Trawl
   end
 
   def self.skip_trade_id?(id)
+    @skip_trade_ids ||= []
     @skip_trade_ids.include?(id.to_s)
   end
 
   def self.mark_untradeable(id)
     return unless id
+    @skip_trade_ids ||= []
     @skip_trade_ids << id.to_s
     @skip_trade_ids.uniq!
   end
@@ -306,6 +308,10 @@ module Trawl
         got = dothistimeout 'get from my box', 5,
           /You remove|You get|Get what\?|I could not find|What were you referring to|is closed|There is nothing/
       end
+      if got.nil? || got =~ /Get what\?|I could not find|What were you referring to/
+        got = dothistimeout 'get from box', 5,
+          /You remove|You get|Get what\?|I could not find|What were you referring to|is closed|There is nothing/
+      end
 
       break if got.nil? || got =~ /Get what\?|I could not find|What were you referring to|There is nothing/
 
@@ -344,11 +350,6 @@ module Trawl
         Trawl.story("Could not open held box (#{result.inspect}) — pausing.")
         Script.pause
         break
-      end
-
-      # Leave crowded-open cave before trading if put_in_sack needs space.
-      if open_room && Trawl.auto_trade?
-        # stay until drain done unless put needs trade — put_in_sack handles trade
       end
 
       emptied_any = true if Trawl.drain_open_box
