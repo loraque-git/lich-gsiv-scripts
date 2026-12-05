@@ -226,10 +226,24 @@ module Trawl
       dest = Trawl.sack
       emptied = dothistimeout "empty my box in my #{dest}", 10,
         /everything falls in quite nicely|but nothing will fit|What were you referring to|I could not find/
+
       if emptied =~ /but nothing will fit/
-        Trawl.story("Cloak/sack full — free some space, then ;unpause trawl.")
-        Script.pause
-        next
+        if Trawl.auto_trade?
+          Trawl.story('Cloak/sack full — trading junk with the girl to free space.')
+          # Leave crowded-open cave first if we stepped in only to open.
+          if open_room
+            Trawl.leave_trade_cave(open_room)
+            open_room = nil
+          end
+          Trawl.trade_junk
+          emptied = dothistimeout "empty my box in my #{dest}", 10,
+            /everything falls in quite nicely|but nothing will fit|What were you referring to|I could not find/
+        end
+        if emptied =~ /but nothing will fit/
+          Trawl.story("Cloak/sack still full after trade — free some space, then ;unpause trawl.")
+          Script.pause
+          next
+        end
       end
 
       waitrt?
@@ -241,12 +255,12 @@ module Trawl
     emptied_any
   end
 
-  # Pick up ground boxes, empty everything held. Returns true if work done.
+  # Pick up ground boxes, empty everything held. Returns true if a box was emptied.
   def self.salvage_boxes
-    did_work = false
+    emptied_any = false
 
     6.times do
-      Trawl.empty_held_boxes && (did_work = true)
+      emptied_any = true if Trawl.empty_held_boxes
 
       got = dothistimeout 'get box', 3,
         /You pick up a saltglass-lined box|Get what\?|You need a free hand|I could not find|What were you referring to/
@@ -254,15 +268,13 @@ module Trawl
 
       if got =~ /You need a free hand/
         break unless Trawl.empty_held_boxes
-        did_work = true
+        emptied_any = true
         next
       end
-
-      did_work = true
     end
 
-    Trawl.empty_held_boxes && (did_work = true)
-    did_work
+    emptied_any = true if Trawl.empty_held_boxes
+    emptied_any
   end
 
   def self.stow_non_box_hands
@@ -310,7 +322,16 @@ module Trawl
     end
   end
 
+  def self.ask_trade
+    npc = Trawl.trade_npc
+    cmd = npc ? "ask ##{npc.id} about trade" : 'ask girl about trade'
+    dothistimeout cmd, 5,
+      /aevit|trade|takes|accepts|strange look|Who are you trying to ask|confirm|Please confirm/
+  end
+
   def self.trade_junk
+    return unless Trawl.auto_trade?
+
     return_room = Room.current.id
 
     unless Trawl.enter_trade_cave
@@ -326,16 +347,15 @@ module Trawl
     end
 
     Trawl.story("Trading junk with #{npc.name} in Dark Cave.")
+    traded = false
     TRADE_NOUNS.each do |noun|
       loop do
         got = dothistimeout "get my #{noun} from my #{Trawl.sack}", 3,
           /You remove|You grab|Get what\?|I could not find|What were you referring to/
         break if got.nil? || got =~ /Get what\?|I could not find|What were you referring to/
 
-        2.times do
-          dothistimeout "ask ##{npc.id} about trade", 5,
-            /aevit|trade|takes|accepts|strange look|Who are you trying to ask|confirm/
-        end
+        2.times { Trawl.ask_trade }
+        traded = true
         hand = GameObj.right_hand
         if hand && hand.name !~ /Empty/i && hand.name !~ /box/i
           fput "put ##{hand.id} in my #{Trawl.sack}"
@@ -343,6 +363,7 @@ module Trawl
         end
       end
     end
+    Trawl.story(traded ? 'Finished trading junk.' : 'No tradeable junk found in cloak.')
 
     Trawl.leave_trade_cave(return_room)
   end
@@ -360,7 +381,10 @@ module Trawl
 
     if result.nil?
       Trawl.story('Waggle timed out — retrying.')
-      Trawl.salvage_boxes
+      if Trawl.holding_box?
+        Trawl.salvage_boxes
+        Trawl.trade_junk
+      end
       return Trawl.waggle_pool
     end
 
@@ -369,11 +393,26 @@ module Trawl
     end
 
     # Fail/success flavor can arrive before the delayed box award line.
-    if result =~ BOX_AWARD || result =~ WAGGLE_PENDING || Trawl.holding_box?
+    if result =~ BOX_AWARD || Trawl.holding_box?
       waitrt?
-      sleep 0.6 if result =~ /fragments resist|Your waggle|The waggle feels|The fragments|shards fold|begin to waggle/
-      had_boxes = Trawl.salvage_boxes
-      Trawl.trade_junk if had_boxes && Trawl.auto_trade?
+      sleep 0.6
+      emptied = Trawl.salvage_boxes
+      Trawl.trade_junk if emptied
+    elsif result =~ WAGGLE_PENDING
+      waitrt?
+      sleep 0.6
+      if Trawl.holding_box?
+        emptied = Trawl.salvage_boxes
+        Trawl.trade_junk if emptied
+      else
+        # One quick ground-box check after delayed awards (no spam loop).
+        got = dothistimeout 'get box', 2,
+          /You pick up a saltglass-lined box|Get what\?|You need a free hand|I could not find|What were you referring to/
+        if got =~ /You pick up a saltglass-lined box|You need a free hand/
+          emptied = Trawl.salvage_boxes
+          Trawl.trade_junk if emptied
+        end
+      end
     end
 
     Trawl.waggle_pool
@@ -386,12 +425,11 @@ module Trawl
     exit
   end
 
-  unless Trawl.auto_trade?
-    Vars.eventsack = 'cloak' if Vars.eventsack.to_s.strip.empty?
-  end
+  Vars.eventsack = 'cloak' if Vars.eventsack.to_s.strip.empty?
 
-  Trawl.story("Mana Trawl running in room #{Room.current.id}; dumping boxes into my #{Trawl.sack}.")
+  Trawl.story("Mana Trawl running in room #{Room.current.id}; dumping boxes into my #{Trawl.sack}; auto-trade=#{Trawl.auto_trade?}.")
   Trawl.salvage_boxes
+  Trawl.trade_junk
   Trawl.wait_for_mind
   Trawl.waggle_pool
 end
