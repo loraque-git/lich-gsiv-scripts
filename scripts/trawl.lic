@@ -130,6 +130,46 @@ module Trawl
     Trawl.box_hand?(GameObj.right_hand) || Trawl.box_hand?(GameObj.left_hand)
   end
 
+  def self.hand_empty?(hand)
+    hand.nil? || hand.name.to_s =~ /Empty/i
+  end
+
+  def self.free_hand?
+    Trawl.hand_empty?(GameObj.right_hand) || Trawl.hand_empty?(GameObj.left_hand)
+  end
+
+  def self.non_box_hand
+    [GameObj.right_hand, GameObj.left_hand].find { |h| !Trawl.hand_empty?(h) && !Trawl.box_hand?(h) }
+  end
+
+  def self.keep_item?(obj)
+    return true unless obj
+    name = "#{obj.name} #{obj.noun}"
+    name =~ KEEP_RE || name =~ PERSONAL_RE
+  end
+
+  def self.skip_trade_id?(id)
+    @skip_trade_ids.include?(id.to_s)
+  end
+
+  def self.mark_untradeable(id)
+    return unless id
+    @skip_trade_ids << id.to_s
+    @skip_trade_ids.uniq!
+  end
+
+  def self.sack_obj
+    s = Trawl.sack
+    GameObj.inv.find { |o| o.name =~ /#{Regexp.escape(s)}/i } ||
+      GameObj.inv.find { |o| o.noun.to_s =~ /^#{Regexp.escape(s)}$/i }
+  end
+
+  def self.refresh_container_contents(label)
+    dothistimeout "look in my #{label}", 4,
+      /In the|There is nothing|I could not find|What were you referring to|is closed/
+    sleep 0.2
+  end
+
   def self.trade_npc
     GameObj.npcs.find { |n| n.name =~ /girl|lanky|fisher/i }
   end
