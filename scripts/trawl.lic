@@ -14,11 +14,11 @@ emptied into your cloak (or Vars.eventsack) with no look-in loop.
 Ground boxes ("at your feet") are picked up first. Hands are cleared
 before withdrawing a new aevarch.
 
-Auto-trade (optional): walks to the fishing entrance (36683), goes
-open into the Dark Cave (36702) where the tall/pale/lanky girl trades
-junk for aevit, then goes open back and returns to the waggle room.
-The trawl-caster will not take trades. Junk stays in the cloak if the
-trip fails.
+Auto-trade (on by default): after emptying boxes — and whenever the
+cloak is full — walks to 36683, goes open into Dark Cave 36702, trades
+formations/flakes/fish/kelp with the tall lanky pale girl for aevit,
+then goes open back and returns to the waggle room. The trawl-caster
+will not take trades.
 
   ;vars set auto_trade=true
   ;vars set auto_trade=false
@@ -32,9 +32,12 @@ https://gswiki.play.net/Mana_Trawl
           game: Gemstone
           tags: inquisitor, mana trawl, aevarch, nyessem
       required: Lich >= 5.12.0
-       version: 0.2.4
+       version: 0.2.5
 
   changelog:
+    0.2.5 (2026-12-05)
+      - auto-trade on by default; trade after every emptied box and when
+        cloak is full (before pause); add kelpfin and related junk nouns
     0.2.4 (2026-12-05)
       - fix box handling: delayed awards after fragments-resist, ground
         boxes at your feet, crowded-room open, free hands before entry
@@ -66,9 +69,9 @@ module Trawl
   MIND_WAIT_SECS = 120
   # Junk nouns worth trading for aevit (keep vissi / extractors in cloak)
   TRADE_NOUNS = [
-    'fish flakes', 'kelp', 'formation', 'oceanborn', 'nubblefin',
-    'trenchling', 'gloomfish', 'gloopfish', 'brinefish', 'puffer',
-    'mudgill', 'gobblet'
+    'fish flakes', 'flakes', 'kelp', 'kelpfin', 'formation', 'oceanborn',
+    'nubblefin', 'trenchling', 'gloomfish', 'gloopfish', 'brinefish',
+    'puffer', 'mudgill', 'gobblet'
   ].freeze
 
   BOX_AWARD = Regexp.union(
@@ -103,7 +106,10 @@ module Trawl
   end
 
   def self.auto_trade?
-    Vars.auto_trade.to_s =~ /^(true|yes|on|1)$/i
+    # Default ON so junk is traded unless explicitly disabled.
+    v = Vars.auto_trade.to_s.strip
+    return true if v.empty?
+    v !~ /^(false|no|off|0)$/i
   end
 
   def self.story(msg)
