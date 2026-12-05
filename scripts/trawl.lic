@@ -385,10 +385,10 @@ module Trawl
 
   def self.stow_non_box_hands
     [GameObj.right_hand, GameObj.left_hand].each do |hand|
-      next unless hand && hand.name !~ /Empty/i
+      next if Trawl.hand_empty?(hand)
       next if Trawl.box_hand?(hand)
       next if hand.name =~ /aevarch/i
-      fput "put ##{hand.id} in my #{Trawl.sack}"
+      Trawl.put_in_sack(hand)
       sleep 0.2
     end
   end
@@ -435,21 +435,20 @@ module Trawl
       /aevit|trade|takes|accepts|strange look|Who are you trying to ask|confirm|Please confirm|puzzlement|hold the item|If you don't like|exchange them/
   end
 
-  # Offer the held item twice (confirm). Returns :traded, :refused, or :error.
+  # Offer the held item twice (confirm). Returns :traded or :refused.
   def self.trade_held_item
     first = Trawl.ask_trade
     if first =~ /Please confirm|confirm you want to trade/
       second = Trawl.ask_trade
-      return :traded if second =~ /hands you|aevit/ || Trawl.hand_empty?(GameObj.right_hand) && Trawl.hand_empty?(GameObj.left_hand)
-      return :traded if second =~ /Please confirm/ && Trawl.hand_empty?(Trawl.non_box_hand)
+      return :traded if second =~ /hands you .*aevit|here's some aevit|here's a whorl of aevit/
+      return :traded unless Trawl.non_box_hand
+      return :refused
     end
     return :refused if first =~ /puzzlement|hold the item|If you don't like|strange look|Who are you trying/
     return :refused if first.nil?
 
     # Still holding after the ask cycle — she did not take it.
-    held = Trawl.non_box_hand
-    return :traded unless held
-    :refused
+    Trawl.non_box_hand ? :refused : :traded
   end
 
   def self.trade_junk
@@ -581,7 +580,7 @@ module Trawl
 
   Vars.eventsack = 'cloak' if Vars.eventsack.to_s.strip.empty?
 
-  Trawl.story("Mana Trawl running in room #{Room.current.id}; dumping boxes into my #{Trawl.sack}; auto-trade=#{Trawl.auto_trade?}.")
+  Trawl.story("Mana Trawl running in room #{Room.current.id}; draining boxes into my #{Trawl.sack} (get/put); auto-trade=#{Trawl.auto_trade?}.")
   Trawl.salvage_boxes
   Trawl.trade_junk
   Trawl.wait_for_mind
