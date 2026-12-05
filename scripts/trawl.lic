@@ -10,10 +10,11 @@ Run this in a Mana Trawl pool room (the robe-draped trawl-caster room
 is fine — typically [Nyessem, Fire-lit Caverns - 36685]). Boxes are
 emptied into your cloak (or Vars.eventsack) with no look-in loop.
 
-Auto-trade (optional): fishing junk is offered to the trade NPC when
-present (the tall/pale/lanky girl at the fishing entrance per wiki —
-NOT the trawl-caster, who will not take trades). If she is missing,
-junk stays in the cloak.
+Auto-trade (optional): walks to the fishing entrance (36683), goes
+open into the Dark Cave (36702) where the tall/pale/lanky girl trades
+junk for aevit, then goes open back and returns to the waggle room.
+The trawl-caster will not take trades. Junk stays in the cloak if the
+trip fails.
 
   ;vars set auto_trade=true
   ;vars set auto_trade=false
@@ -27,9 +28,12 @@ https://gswiki.play.net/Mana_Trawl
           game: Gemstone
           tags: inquisitor, mana trawl, aevarch, nyessem
       required: Lich >= 5.12.0
-       version: 0.2.0
+       version: 0.2.1
 
   changelog:
+    0.2.1 (2026-12-05)
+      - auto-trade: go open into Dark Cave 36702 for the girl, go open
+        back, then return to the waggle room
     0.2.0 (2026-12-05)
       - allow fishing in trawl-caster / Indigo pool rooms (not only 36683)
       - empty saltglass boxes into cloak/eventsack (no look-in loop)
@@ -42,10 +46,12 @@ https://gswiki.play.net/Mana_Trawl
 
 module Trawl
   TRAWL_ROOMS = [36683, 36684, 36685, 36686].freeze
+  ENTRANCE_ROOM = 36683  # Indigo Pools — jagged opening to the cave
+  TRADE_ROOM    = 36702  # Dark Cave — tall lanky pale girl
   # Junk nouns worth trading for aevit (keep vissi / extractors in cloak)
   TRADE_NOUNS = [
     'fish flakes', 'kelp', 'formation', 'oceanborn', 'nubblefin',
-    'trenchling', 'gloomfish', 'brinefish', 'puffer'
+    'trenchling', 'gloomfish', 'gloopfish', 'brinefish', 'puffer'
   ].freeze
 
   WAGGLE_HIT = Regexp.union(
