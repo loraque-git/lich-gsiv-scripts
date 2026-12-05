@@ -10,15 +10,18 @@ and rechecks before waggling.
 
 Run this in a Mana Trawl pool room (the robe-draped trawl-caster room
 is fine — typically [Nyessem, Fire-lit Caverns - 36685]). Boxes are
-emptied into your cloak (or Vars.eventsack) with no look-in loop.
-Ground boxes ("at your feet") are picked up first. Hands are cleared
-before withdrawing a new aevarch.
+opened, then each prize is GETted and put into your cloak (or
+Vars.eventsack) one at a time — bulk EMPTY is skipped because it often
+fails with "nothing will fit" even when single puts succeed. Ground
+boxes ("at your feet") are picked up first. Hands are cleared before
+withdrawing a new aevarch.
 
 Auto-trade (on by default): after emptying boxes — and whenever the
-cloak is full — walks to 36683, goes open into Dark Cave 36702, trades
-formations/flakes/fish/kelp with the tall lanky pale girl for aevit,
-then goes open back and returns to the waggle room. The trawl-caster
-will not take trades.
+cloak is full — walks to 36683, goes open into Dark Cave 36702, and
+trades every cloak item the girl will take for aevit. Keeps vissi and
+vissi extractors. Items she refuses are put back and skipped for the
+rest of the run. Then goes open back and returns to the waggle room.
+The trawl-caster will not take trades.
 
   ;vars set auto_trade=true
   ;vars set auto_trade=false
@@ -32,9 +35,12 @@ https://gswiki.play.net/Mana_Trawl
           game: Gemstone
           tags: inquisitor, mana trawl, aevarch, nyessem
       required: Lich >= 5.12.0
-       version: 0.2.5
+       version: 0.2.6
 
   changelog:
+    0.2.6 (2026-12-05)
+      - drain boxes item-by-item (get/put) instead of empty-into-cloak
+      - trade every cloak prize except vissi/extractors; skip refused ids
     0.2.5 (2026-12-05)
       - auto-trade on by default; trade after every emptied box and when
         cloak is full (before pause); add kelpfin and related junk nouns
@@ -67,12 +73,12 @@ module Trawl
   TRADE_ROOM    = 36702  # Dark Cave — tall lanky pale girl
   MIND_WAIT_PCT = 90     # pause at run start when mind is above this %
   MIND_WAIT_SECS = 120
-  # Junk nouns worth trading for aevit (keep vissi / extractors in cloak)
-  TRADE_NOUNS = [
-    'fish flakes', 'flakes', 'kelp', 'kelpfin', 'formation', 'oceanborn',
-    'nubblefin', 'trenchling', 'gloomfish', 'gloopfish', 'brinefish',
-    'puffer', 'mudgill', 'gobblet'
-  ].freeze
+  # Never offer these to the girl (prizes you keep)
+  KEEP_RE = /vissi|extractor|aevarch/i
+  # Personal gear often stored in the same cloak — never try to trade
+  PERSONAL_RE = /vaelshrin|armoire|meditation|disk\b|flask|black crystal|arcarium|compendium|rucksack|backpack|cloak|orb\b/i
+
+  @skip_trade_ids = []
 
   BOX_AWARD = Regexp.union(
     /handing you a consolation prize/,
