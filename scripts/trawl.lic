@@ -3,183 +3,175 @@
 
 Mana Trawling at Nyessem.
 
-This script prefers that you REDEEM your aevarch, it will withdraw 1 entry when necessary.
+Prefers redeemed aevarch; withdraws 1 entry when needed and keeps
+waggling until entries are exhausted.
 
-This script will automatically trade in the incidentals for more event currency if you run it in this room:
-[Nyessem, Indigo Pools - 36683] (u8400501)
+Run this in a Mana Trawl pool room (the robe-draped trawl-caster room
+is fine — typically [Nyessem, Fire-lit Caverns - 36685]). Boxes are
+emptied into your cloak (or Vars.eventsack) with no look-in loop.
 
-To turn on this automatic trade in:
-  ;vars set auto_trade = true
-(Do NOT include " " around true.)
+Auto-trade (optional): fishing junk is offered to the trade NPC when
+present (the tall/pale/lanky girl at the fishing entrance per wiki —
+NOT the trawl-caster, who will not take trades). If she is missing,
+junk stays in the cloak.
 
-To turn off this automatic trade in:
-  ;vars set auto_trade = false
+  ;vars set auto_trade=true
+  ;vars set auto_trade=false
+  ;vars set eventsack=cloak
 
 https://gswiki.play.net/Mana_Trawl
-Shallow Cast, Fair Catch, Grand Reel only.
 
-If you do not have automatic trade in set to true, you need to set the eventsack variable.
-  ;vars set eventsack=backpack
-  
-This script will not work with FLAG SORTEDVIEW ON, it will automatically turn it off.
+       creator: Alastir
+        author: Alastir
+   contributors: loraque (loraque@gmail.com)
+          game: Gemstone
+          tags: inquisitor, mana trawl, aevarch, nyessem
+      required: Lich >= 5.12.0
+       version: 0.2.0
+
+  changelog:
+    0.2.0 (2026-12-05)
+      - allow fishing in trawl-caster / Indigo pool rooms (not only 36683)
+      - empty saltglass boxes into cloak/eventsack (no look-in loop)
+      - trade with fishing girl when present; never the trawl-caster
+      - fix aevarch withdraw match; keep looping until entries are gone
+    0.1.0
+      initial (Alastir)
 
 =end
 
 module Trawl
+  TRAWL_ROOMS = [36683, 36684, 36685, 36686].freeze
+  # Junk nouns worth trading for aevit (keep vissi / extractors in cloak)
+  TRADE_NOUNS = [
+    'fish flakes', 'kelp', 'formation', 'oceanborn', 'nubblefin',
+    'trenchling', 'gloomfish', 'brinefish', 'puffer'
+  ].freeze
+
+  WAGGLE_HIT = Regexp.union(
+    /consolation aevit into your pocket/,
+    /handing you a consolation prize/,
+    /hand you a faintly humming container as acknowledgment/,
+    /passing you a box in exchange/,
+    /offers you a token package in its place/,
+    /hands you a box in quiet recognition/,
+    /eases the flawless creation into a saltglass-lined box and presents it to you/,
+    /The shards fold inward, glowing brighter with each beat, until a solid shape rests where chaos once drifted, perfectly balanced, perfectly still\./,
+    /You begin to waggle instinctively, as if remembering a song written in your bones\./,
+    /The fragments spiral, obedient to your gesture\./,
+    /You don't have a valid aevarch to play this game!/
+  )
+
+  def self.sack
+    (Vars.eventsack.to_s.strip.empty? ? 'cloak' : Vars.eventsack.to_s.strip)
+  end
+
+  def self.story(msg)
+    echo "[lich] #{msg}"
+  end
+
+  def self.trade_npc
+    GameObj.npcs.find { |n| n.name =~ /girl|lanky|fisher/i }
+  end
 
   def self.aevarch
-    result = dothistimeout 'get my aevarch', 10, /Get what?|You remove|You discreetly remove|You already have that/
-    if result =~ /Get what?/
-      result = dothistimeout 'event entries inquisitor 1', 10, /You grab a wisp of prismatic aevarch from your entries stash|You don't have that many entries for Nyessem's events/
-      if result =~ /You grab a wisp of prismatic aevarch from your entries stash/
-        Trawl::waggle_pool
-      elsif result =~ /You don't have that many entries for Nyessem's events/
+    result = dothistimeout 'get my aevarch', 10, /Get what\?|You remove|You discreetly remove|You already have that/
+    if result =~ /Get what\?/
+      result = dothistimeout 'event entries inquisitor 1', 10,
+        /You grab a wisp of prismatic aevarch|You don't have that many entries/
+      if result =~ /You grab a wisp of prismatic aevarch/
+        Trawl.waggle_pool
+      elsif result =~ /You don't have that many entries/
+        Trawl.story('No more Inquisitor aevarch entries — done.')
+        Script.exit
+      else
+        Trawl.story("Could not withdraw an aevarch entry (#{result.inspect}).")
         Script.exit
       end
     elsif result =~ /You remove|You discreetly remove|You already have that/
       fput 'redeem my aevarch'
-      Trawl::aevarch
+      Trawl.aevarch
     end
   end
-
-  def self.check_box
-    result = dothistimeout "look in my box", 5, /In the .* you see|There is nothing in there/
-    
-    case result
-    when /In the .* you see/
-      if @trawl_trade == true
-        box = GameObj.right_hand || GameObj.left_hand
-        return unless box
-        
-        if box && box.contents && !box.contents.empty?
-          items = box.contents.dup
-          items.each { |item| 
-            multifput "get ##{item.id}", "swap", "ask girl about trade", "ask girl about trade"
-          }
-        end
-      
-      else
-        box = GameObj.right_hand || GameObj.left_hand
-        return unless box
-        
-        if box && box.contents && !box.contents.empty?
-          items = box.contents.dup
-          items.each { |item| 
-            multifput "get ##{item.id}", "put ##{item.id} in my #{Vars.eventsack}"
-          }
-        end
-      end
-
-      Trawl::check_box
-    when /There is nothing in there/
-      fput "drop my box"
-      Trawl::waggle_pool
-    end
-  end
-
-=begin  
-    result = dothistimeout "look in my box", 10, /In the saltglass-lined box you see|There is nothing in there/
-    if result =~ /In the saltglass-lined box you see/
-      if @trawl_trade == true
-        Script.start('foreach','in my box;get item;ask girl about trade;ask girl about trade')
-        wait_while{Script.running? 'foreach'}
-      else
-        Script.start('foreach','in my box;get item;put item in my pouch')
-        wait_while{Script.running? 'foreach'}
-      end
-      Trawl::check_box
-    elsif result =~ /There is nothing in there/
-      fput 'drop my box'
-      Trawl::waggle_pool
-    end
-  end
-=end
 
   def self.empty_box
-    result = dothistimeout "open my box", 10, /You open a saltglass-lined box/
-    if result =~ /You open a saltglass-lined box/
-      Trawl::check_box
+    result = dothistimeout 'open my box', 10, /You open a saltglass-lined box|What were you referring to|I could not find/
+    return Trawl.waggle_pool unless result =~ /You open a saltglass-lined box/
+
+    dest = Trawl.sack
+    emptied = dothistimeout "empty my box in my #{dest}", 10,
+      /everything falls in quite nicely|but nothing will fit|What were you referring to|I could not find/
+    if emptied =~ /but nothing will fit/
+      Trawl.story("Cloak/sack full — empty some space, then ;trawl again.")
+      Script.exit
+    end
+
+    waitrt?
+    fput 'drop my box'
+
+    Trawl.trade_junk if Vars.auto_trade.to_s =~ /^(true|yes|on|1)$/i
+    Trawl.waggle_pool
+  end
+
+  def self.trade_junk
+    npc = Trawl.trade_npc
+    unless npc
+      Trawl.story('Trade NPC (fishing girl) not in this room — junk left in cloak. Trawl-caster will not trade.')
+      return
+    end
+
+    TRADE_NOUNS.each do |noun|
+      loop do
+        got = dothistimeout "get my #{noun} from my #{Trawl.sack}", 3,
+          /You remove|You grab|Get what\?|I could not find|What were you referring to/
+        break if got.nil? || got =~ /Get what\?|I could not find|What were you referring to/
+
+        2.times do
+          dothistimeout "ask ##{npc.id} about trade", 5,
+            /aevit|trade|takes|accepts|strange look|Who are you trying to ask/
+        end
+        # If still holding junk after failed trade, put it back
+        hand = GameObj.right_hand
+        if hand && hand.name !~ /Empty/i && hand.name !~ /box/i
+          fput "put ##{hand.id} in my #{Trawl.sack}"
+          break
+        end
+      end
     end
   end
 
   def self.waggle_pool
     waitrt?
-    result = dothistimeout "waggle pool", 10, /You don't have a valid aevarch to play this game!|consolation aevit into your pocket|handing you a consolation prize|hand you a faintly humming container as acknowledgment|passing you a box in exchange|offers you a token package in its place|hands you a box in quiet recognition|eases the flawless creation into a saltglass-lined box and presents it to you|The shards fold inward, glowing brighter with each beat, until a solid shape rests where chaos once drifted, perfectly balanced, perfectly still.|You begin to waggle instinctively, as if remembering a song written in your bones.  The pool answers with a rising chime.  Shards dance in ecstatic orbit before collapsing into a single luminous form that hums with your heartbeat.|The fragments spiral, obedient to your gesture.  A silver thread of energy binds them, welding light to matter.  When the glow fades, something new gleams, warm with your lifeforce./
-    
+    result = dothistimeout 'waggle pool', 15, WAGGLE_HIT
+
+    if result.nil?
+      Trawl.story('Waggle timed out — retrying.')
+      return Trawl.waggle_pool
+    end
+
     if result =~ /You don't have a valid aevarch to play this game!/
-      Trawl::aevarch
-
+      Trawl.aevarch
     elsif result =~ /consolation aevit into your pocket/
-      @trawl_trade = false
-      Trawl::waggle_pool
-
-    elsif result =~ /handing you a consolation prize/
-#      respond 'Shallow Cast'
-      if Vars.auto_trade == true
-        @trawl_trade = true
-      else
-        @trawl_trade = false
-      end
-      Trawl::empty_box
-
-    elsif result =~ /hand you a faintly humming container as acknowledgment/
-#      respond 'Favored Cast?'
-      @trawl_trade = false
-      Trawl::empty_box
-
-    elsif result =~ /passing you a box in exchange/
-#      respond 'Fair Catch'
-      if Vars.auto_trade == true
-        @trawl_trade = true
-      else
-        @trawl_trade = false
-      end
-      Trawl::empty_box
-
-    elsif result =~ /offers you a token package in its place/
-#      respond 'Grand Reel'
-      if Vars.auto_trade == true
-        @trawl_trade = true
-      else
-        @trawl_trade = false
-      end
-      Trawl::empty_box
-
-    elsif result =~ /hands you a box in quiet recognition/
-#      respond 'Deep Bounty'
-      @trawl_trade = false
-      Trawl::empty_box
-
-    elsif result =~ /The shards fold inward, glowing brighter with each beat, until a solid shape rests where chaos once drifted, perfectly balanced, perfectly still./
-      #respond 'Lustrous Haul'
-      @trawl_trade = false
-      Trawl::empty_box
-      
-    elsif result =~ /You begin to waggle instinctively, as if remembering a song written in your bones.  The pool answers with a rising chime.  Shards dance in ecstatic orbit before collapsing into a single luminous form that hums with your heartbeat./
-      #Radiant Pull
-      @trawl_trade = false
-      Trawl::empty_box
-
-    elsif result =~ /eases the flawless creation into a saltglass-lined box and presents it to you|The fragments spiral, obedient to your gesture.  A silver thread of energy binds them, welding light to matter.  When the glow fades, something new gleams, warm with your lifeforce./
-#      respond 'Gilded Catch'
-      @trawl_trade = false
-      Trawl::empty_box      
+      Trawl.waggle_pool
+    elsif result =~ /handing you a consolation prize|hand you a faintly humming container|passing you a box in exchange|offers you a token package|hands you a box in quiet recognition|eases the flawless creation into a saltglass-lined box|The shards fold inward|You begin to waggle instinctively|The fragments spiral/
+      Trawl.empty_box
     else
+      Trawl.story("Unknown waggle result — pausing. Messaging: #{result}")
       Script.pause
-      Lich::Messaging.stream_window("Unknown Result: Send this messaging to Alastir please.", "thoughts")
-      
     end
   end
 
   fput 'FLAG SORTEDVIEW OFF'
 
-  if Room.current.id == 36683
-    @trawl_trade = false
-    Trawl::waggle_pool
-  else
-    respond 'The auto-trade function only works in room 36683!'
-    @trawl_trade = false
-    Vars.auto_trade = false
+  unless TRAWL_ROOMS.include?(Room.current.id)
+    Trawl.story("Not a Mana Trawl pool room (need one of #{TRAWL_ROOMS.join(', ')}, e.s. 36685 with the trawl-caster).")
+    Script.exit
   end
 
+  unless Vars.auto_trade.to_s =~ /^(true|yes|on|1)$/i
+    Vars.eventsack = 'cloak' if Vars.eventsack.to_s.strip.empty?
+  end
+
+  Trawl.story("Mana Trawl running in room #{Room.current.id}; dumping boxes into my #{Trawl.sack}.")
+  Trawl.waggle_pool
 end
