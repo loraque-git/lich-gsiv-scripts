@@ -68,7 +68,7 @@ module Trawl
   TRADE_NOUNS = [
     'fish flakes', 'kelp', 'formation', 'oceanborn', 'nubblefin',
     'trenchling', 'gloomfish', 'gloopfish', 'brinefish', 'puffer',
-    'mudgill', 'gobblet', 'kelp'
+    'mudgill', 'gobblet'
   ].freeze
 
   BOX_AWARD = Regexp.union(
@@ -363,14 +363,11 @@ module Trawl
     end
 
     # Fail/success flavor can arrive before the delayed box award line.
-    if result =~ WAGGLE_PENDING || result =~ BOX_AWARD
+    if result =~ BOX_AWARD || result =~ WAGGLE_PENDING || Trawl.holding_box?
       waitrt?
       sleep 0.6 if result =~ /fragments resist|Your waggle|The waggle feels|The fragments|shards fold|begin to waggle/
-    end
-
-    had_boxes = Trawl.salvage_boxes
-    if had_boxes && Trawl.auto_trade?
-      Trawl.trade_junk
+      had_boxes = Trawl.salvage_boxes
+      Trawl.trade_junk if had_boxes && Trawl.auto_trade?
     end
 
     Trawl.waggle_pool
