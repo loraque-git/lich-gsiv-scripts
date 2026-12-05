@@ -3009,10 +3009,13 @@ def CreatureWindow.hand_in_herbs_to_npc(npc)
   return unless npc
 
   stalled_attempts = 0
+  # Container contents stay cached until the container is looked at again,
+  # so skip ids already handed over instead of trying to GET them again.
+  handed_ids = []
   loop do
     held_herb = CreatureWindow.held_herb_for_turnin
     unless held_herb
-      herb_item = CreatureWindow.herb_items_for_turnin.first
+      herb_item = CreatureWindow.herb_items_for_turnin.find { |i| !handed_ids.include?(i.id) }
       break unless herb_item
 
       result = dothistimeout("get ##{herb_item.id}", 4, /You remove|You pick up|You need a free hand|Get what|What were you referring to/i)
@@ -3030,14 +3033,18 @@ def CreatureWindow.hand_in_herbs_to_npc(npc)
     give_result = dothistimeout(
       "give ##{held_herb.id} to ##{npc.id}",
       6,
-      /I'll need \d+ more samples|finish my concoction|This looks perfect|What is it you're trying to give|moves out of your reach|You hand|accepts/i
+      /collected all the samples|completed your task|I'll need \d+ more samples?|This looks perfect|What is it you're trying to give|moves out of your reach|You hand|accepts/i
     )
     break if give_result.to_s =~ /What is it you're trying to give|moves out of your reach/i
-    break if give_result.to_s.match?(/finish my concoction|This looks perfect/i)
+    # Every accepted sample says "This looks perfect ... I'll need N more
+    # samples before I can finish my concoction", so only the final
+    # "collected all the samples" reply means the task is done.
+    break if give_result.to_s.match?(/collected all the samples|completed your task/i)
     still_held = find_item_in_hands_by_id(held_herb.id)
-    accepted = give_result.to_s.match?(/I'll need \d+ more samples|You hand|accepts/i)
+    accepted = give_result.to_s.match?(/I'll need \d+ more samples?|This looks perfect|You hand|accepts/i)
     if accepted || !still_held || item_stack_count(still_held) < before_count
       stalled_attempts = 0
+      handed_ids << held_herb.id unless still_held
     else
       stalled_attempts += 1
       if stalled_attempts >= 2
