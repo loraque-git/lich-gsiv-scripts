@@ -1,0 +1,30 @@
+=begin
+
+  Fire TARGET with the rest of the command line (old target %1).
+  Does not wait for roundtime so you can retarget mid-RT.
+
+  Usage:
+    ;t golem
+    ;t next
+    ;t clear
+    ;t help
+
+       creator: loraque (loraque@gmail.com)
+        author: loraque (loraque@gmail.com)
+          game: Gemstone
+          tags: combat, target
+       version: 0.1.0
+
+  changelog:
+    0.1.0 (2026-12-06)
+      initial
+
+=end
+
+arg = Script.current.vars[0].to_s.strip
+if arg.empty? || arg =~ /\Ahelp\z/i
+  echo "[lich] Usage: ;t <creature|next|clear|#id>"
+  exit
+end
+
+put "target #{arg}"
