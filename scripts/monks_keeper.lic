@@ -12,22 +12,43 @@
   The keeper detects that state and casts Blink in RT=0 gaps instead of
   sitting on waitrt? behind those pulses.
 
+  Fried mind (must rest / saturated) skips casts and backs off so the
+  keeper does not spam incant while you cannot prepare.
+
+  Also auto-toggles Malifren's ;reactive from hand state:
+    polearm in hand (awl-pike / naginata) -> stop reactive
+    otherwise (unarmed / other)           -> start reactive
+  Mode: auto (default), or force with ;monks_keeper reactive on|off|auto
+
   Lich cannot jump ahead of commands already in the game's type-ahead
   queue. This script clears its own buffer, retries aggressively, and
   does not wait on dialog population when Blink is known down.
 
   Usage:
-    ;monks_keeper            - start
-    ;monks_keeper kill       - stop (or ;kill monks_keeper)
+    ;monks_keeper                 - start (reactive auto)
+    ;monks_keeper kill            - stop (or ;kill monks_keeper)
+    ;monks_keeper reactive auto   - polearm off / unarmed on (default)
+    ;monks_keeper reactive on     - always keep reactive running
+    ;monks_keeper reactive off    - always keep reactive stopped
+    ;monks_keeper status          - print blink / reactive / mind state
+    ;monks_keeper help
 
        creator: loraque (loraque@gmail.com)
         author: loraque (loraque@gmail.com)
           game: Gemstone
           tags: monk, magic, utility
       required: Lich >= 5.12.0
-       version: 0.6.3
+       version: 0.7.0
 
   changelog:
+    0.7.0 (2026-12-12)
+      skip casts while fried mind (must rest / saturated); longer backoff
+        after prep refusal instead of 2s hammer on 1215/1216
+      honor "...wait N" / cast-send debounce so urgent Blink does not
+        stack duplicate incants in the same second
+      auto-toggle ;reactive: off with awl-pike/naginata in hand, on when
+        not holding those polearms; ;monks_keeper reactive on|off|auto
+      status / help commands; [lich] story echoes for mode changes
     0.6.3 (2026-09-26)
       urgent Blink: poll-style RT wait (abort on stun/dead); 2.5s timeout;
         broader mana/wait/fumble matchers; incant-only (release if already
@@ -61,13 +82,18 @@
 POLL_IDLE = 0.15
 POLL_URGENT = 0.05
 LOW_ENERGY_PAUSE = 2
+FRIED_BACKOFF = 8
+CAST_SEND_GAP = 0.75
 ACTIVE_WAIT = 3.0
 URGENT_INCANT_TIMEOUT = 2.5
 BARRIER_RECAST_GAP = 20 * 60
+REACTIVE_SCRIPT = "reactive"
+POLEARM_RE = /awl-?pike|naginata/i
 
 # NOTE: do not use /x here — extended mode drops spaces and breaks matching.
 PREP_REFUSED = /can't think clearly enough to prepare a spell|concentrating too intently|unable to do that right now|don't seem to be able to move|All you manage to do is cough up some blood|too injured to make that dextrous|You are still stunned|You can't do that while|don't have enough mana|don't have the mana|don't have any mana|But you don't have any mana|You lose your concentration|You fumble your spell|You fail to|Nothing happens|sympathy toward .+ overwhelms you/i
-WAIT_LINE_RE = /\.\.\.wait \d+|\bWait \d+ sec|Roundtime:/i
+FRIED_MIND_RE = /can't think clearly enough to prepare a spell/i
+WAIT_LINE_RE = /\.\.\.wait (\d+)|\bWait (\d+) sec|Roundtime:\s*(\d+)/i
 ALREADY_PREPARED_RE = /You already have a spell readied/i
 SPELL_READY_RE = /Your spellsong is ready|Your spell is ready/i
 
@@ -91,6 +117,14 @@ $mk_last_1216_cast = nil
 $mk_blink_known = nil # true / false / nil (unknown)
 $mk_blink_urgent = false
 $mk_sympathy = false
+$mk_last_cast_send = nil
+$mk_fried_until = nil
+$mk_reactive_mode ||= :auto # :auto / :on / :off
+$mk_reactive_desired = nil
+
+def story_echo(msg)
+  echo "[lich] monks_keeper: #{msg}"
+end
 
 def expiry_live?(exp)
   exp.to_f == 0 || exp.to_f > Time.now.to_f
@@ -182,6 +216,116 @@ def cast_blocked_now?
   dead? || checkstunned || checkwebbed
 end
 
+def mind_fried?
+  checkfried || saturated?
+rescue StandardError
+  begin
+    XMLData.mind_text.to_s =~ /must rest|saturated/i
+  rescue StandardError
+    false
+  end
+end
+
+def mind_blocked?
+  return true if mind_fried?
+  return true if $mk_fried_until && Time.now < $mk_fried_until
+
+  false
+end
+
+def note_fried_mind!(secs = FRIED_BACKOFF)
+  $mk_fried_until = Time.now + secs
+end
+
+def cast_send_ready?
+  return true if $mk_last_cast_send.nil?
+
+  (Time.now - $mk_last_cast_send) >= CAST_SEND_GAP
+end
+
+def mark_cast_send!
+  $mk_last_cast_send = Time.now
+end
+
+def pause_for_wait_line(result)
+  if result.to_s =~ WAIT_LINE_RE
+    secs = [$1, $2, $3].compact.map(&:to_i).max || 1
+    pause([secs, 1].max)
+    return true
+  end
+  false
+end
+
+def hand_name(hand)
+  return "" if hand.nil?
+
+  hand.name.to_s
+rescue StandardError
+  ""
+end
+
+def holding_polearm?
+  [GameObj.right_hand, GameObj.left_hand].any? do |hand|
+    name = hand_name(hand)
+    !name.empty? && name !~ /^empty$/i && name =~ POLEARM_RE
+  end
+rescue StandardError
+  false
+end
+
+def reactive_running?
+  Script.running?(REACTIVE_SCRIPT)
+rescue StandardError
+  false
+end
+
+def reactive_wanted?
+  case $mk_reactive_mode
+  when :on then true
+  when :off then false
+  else
+    !holding_polearm?
+  end
+end
+
+def sync_reactive!
+  want = reactive_wanted?
+  return if want == $mk_reactive_desired && ((want && reactive_running?) || (!want && !reactive_running?))
+
+  if want
+    unless reactive_running?
+      start_script(REACTIVE_SCRIPT, [], { quiet: true })
+      story_echo("reactive ON (#{holding_polearm? ? 'forced' : 'unarmed / no polearm'})")
+    end
+  else
+    if reactive_running?
+      stop_script(REACTIVE_SCRIPT)
+      story_echo("reactive OFF (#{holding_polearm? ? 'polearm in hand' : 'forced'})")
+    end
+  end
+  $mk_reactive_desired = want
+rescue StandardError => e
+  story_echo("reactive sync error: #{e.message}")
+end
+
+def print_status
+  mind = begin
+    XMLData.mind_text
+  rescue StandardError
+    "?"
+  end
+  rh = hand_name(GameObj.right_hand)
+  lh = hand_name(GameObj.left_hand)
+  story_echo("blink=#{blink_down? ? 'DOWN' : 'up'} barrier=#{spell_up?(SPELL_BARRIER) ? 'up' : 'down'} " \
+             "sympathy=#{$mk_sympathy} fried=#{mind_fried?} mind=#{mind}")
+  story_echo("reactive mode=#{$mk_reactive_mode} running=#{reactive_running?} " \
+             "polearm=#{holding_polearm?} hands=[#{rh} / #{lh}]")
+end
+
+def print_help
+  story_echo("usage: ;monks_keeper | kill | status | help | reactive auto|on|off")
+end
+
 def rt_clear?
   checkrt.to_i <= 0 && checkcastrt.to_i <= 0
 rescue StandardError
@@ -196,10 +340,10 @@ end
 # a state change the way a bare waitrt? would.
 def wait_for_cast_window!(max_wait = 8)
   deadline = Time.now + max_wait
-  until rt_clear? || Time.now >= deadline || cast_blocked_now?
+  until rt_clear? || Time.now >= deadline || cast_blocked_now? || mind_blocked?
     pause POLL_URGENT
   end
-  rt_clear? && !cast_blocked_now?
+  rt_clear? && !cast_blocked_now? && !mind_blocked?
 end
 
 def watch_blink_up!(max_wait = ACTIVE_WAIT)
@@ -216,14 +360,18 @@ end
 # No Spell#cast fallback (prep+cast doubles latency).
 def cast_blink_urgent!
   return false if cast_blocked_now?
+  return false if mind_blocked?
   return false unless SPELL_BLINK.affordable?
   return true if spell_up?(SPELL_BLINK) && $mk_blink_known != false
+  return false unless cast_send_ready?
 
   clear
   return false unless wait_for_cast_window!
-  return false if cast_blocked_now?
+  return false if cast_blocked_now? || mind_blocked?
   return true if spell_up?(SPELL_BLINK) && $mk_blink_known != false
+  return false unless cast_send_ready?
 
+  mark_cast_send!
   result = dothistimeout("incant #{SPELL_BLINK.num}", URGENT_INCANT_TIMEOUT, INCANT_RESULT_RE)
 
   if result.to_s =~ ALREADY_PREPARED_RE
@@ -238,8 +386,18 @@ def cast_blink_urgent!
     return false
   end
 
-  if result.to_s =~ PREP_REFUSED || result.to_s =~ WAIT_LINE_RE || result == false || result.nil?
-    pause(result.to_s =~ WAIT_LINE_RE ? POLL_URGENT : LOW_ENERGY_PAUSE)
+  if result.to_s =~ FRIED_MIND_RE
+    note_fried_mind!
+    pause FRIED_BACKOFF
+    return false
+  end
+
+  if pause_for_wait_line(result)
+    return false
+  end
+
+  if result.to_s =~ PREP_REFUSED || result == false || result.nil?
+    pause LOW_ENERGY_PAUSE
     return false
   end
 
@@ -250,19 +408,30 @@ end
 
 def cast_barrier!
   return false if cast_blocked_now?
+  return false if mind_blocked?
   return false if barrier_recast_too_soon?
   return false unless dialogs_populated?
   return true if spell_up?(SPELL_BARRIER)
   return false unless SPELL_BARRIER.affordable?
+  return false unless cast_send_ready?
 
   return false unless wait_for_cast_window!
-  return false if cast_blocked_now?
+  return false if cast_blocked_now? || mind_blocked?
   return true if spell_up?(SPELL_BARRIER)
 
   # Barrier is not latency-critical; Spell#cast is fine here.
+  mark_cast_send!
   result = SPELL_BARRIER.cast
+  if result.to_s =~ FRIED_MIND_RE
+    note_fried_mind!
+    pause FRIED_BACKOFF
+    return false
+  end
   if result == false || (result.is_a?(String) && result =~ PREP_REFUSED)
     pause LOW_ENERGY_PAUSE
+    return false
+  end
+  if pause_for_wait_line(result)
     return false
   end
 
@@ -270,6 +439,40 @@ def cast_barrier!
   deadline = Time.now + ACTIVE_WAIT
   pause POLL_IDLE until spell_up?(SPELL_BARRIER) || Time.now >= deadline
   true
+end
+
+# --- one-shot CLI (also works while another keeper instance is running) ---
+cli = Script.current.vars[0].to_s.strip
+cli_words = cli.split(/\s+/)
+cli0 = cli_words[0].to_s.downcase
+
+if cli0 == "help"
+  print_help
+  exit
+elsif cli0 == "status"
+  print_status
+  exit
+elsif cli0 == "reactive"
+  mode = cli_words[1].to_s.downcase
+  case mode
+  when "on" then $mk_reactive_mode = :on
+  when "off" then $mk_reactive_mode = :off
+  when "auto", "" then $mk_reactive_mode = :auto
+  else
+    story_echo("reactive mode must be auto, on, or off")
+    exit
+  end
+  sync_reactive!
+  story_echo("reactive mode=#{$mk_reactive_mode} running=#{reactive_running?}")
+  # If a keeper loop is already running, this invocation only changes mode.
+  other = begin
+    Script.running.find { |s| s.name =~ /^monks_keeper$/i && s.object_id != Script.current.object_id }
+  rescue StandardError
+    nil
+  end
+  exit if other
+elsif !cli.empty? && cli0 != "kill" && cli0 !~ /\Areactive|status|help\z/
+  # ignore unknown; fall through to keeper loop (e.g. empty start)
 end
 
 hook_id = "#{Script.current.name}_blink_watch"
@@ -304,7 +507,9 @@ elsif dialogs_populated?
   mark_blink_down!
 end
 
-echo "monks_keeper: Blink-first keeper active (urgent incant; poll RT; Sympathy gaps)."
+$mk_reactive_mode ||= :auto
+sync_reactive!
+story_echo("Blink-first keeper active (urgent incant; fried backoff; reactive #{$mk_reactive_mode}).")
 
 loop do
   if dead?
@@ -312,9 +517,18 @@ loop do
     next
   end
 
+  sync_reactive!
+
   # Stun/web: do not cast, but poll tightly so we move the instant it clears.
   if checkstunned || checkwebbed
     pause POLL_URGENT
+    next
+  end
+
+  if mind_blocked?
+    # Clear sticky backoff once the mind recovers.
+    $mk_fried_until = nil unless mind_fried?
+    pause(mind_fried? ? FRIED_BACKOFF : POLL_IDLE)
     next
   end
 
@@ -322,7 +536,7 @@ loop do
     # Sympathy: only fire in RT=0 gaps (combat scripts keep adding RT).
     # Otherwise cast_blink_urgent! polls until RT clears (abort on stun/dead).
     if $mk_sympathy
-      cast_blink_urgent! if rt_clear?
+      cast_blink_urgent! if rt_clear? && cast_send_ready?
     else
       cast_blink_urgent!
     end
