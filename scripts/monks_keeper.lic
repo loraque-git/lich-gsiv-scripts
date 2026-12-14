@@ -30,9 +30,17 @@
           game: Gemstone
           tags: monk, magic, utility
       required: Lich >= 5.12.0
-       version: 0.8.0
+       version: 0.8.1
 
   changelog:
+    0.8.1 (2026-12-14)
+      Blink detection: do NOT mark down on "starlit darkness explodes" alone —
+        Chronomage Collusion uses the same line (hit still lands, no splinter).
+        Only splinter / flickering-shadows / Blink dissipate arm urgency.
+      blink_down?/barrier_down? trust Spell.active? + stream flags; stop using
+        Active Spells dialog_has? which lags minutes after Blink splinter
+        (Dec 14 logs: 5–8 min until Infomon dialog refresh / rest)
+      on splinter/dissipate hook: Spell#putdown so active? clears immediately
     0.8.0 (2026-12-12)
       BARRIER PRIORITY: Focus Barrier uses stream urgent flag + incant 1216
         (same path as Blink); never Spell#cast waitrt that can stall the loop
@@ -77,8 +85,9 @@ ALREADY_PREPARED_RE = /You already have a spell readied/i
 SPELL_READY_RE = /Your spellsong is ready|Your spell is ready/i
 
 BLINK_UP_RE = /A momentary eruption of starlit darkness engulfs you|double images of the world sway dizzyingly around you before regaining solidity/i
-BLINK_AVOID_RE = /starlit darkness explodes across your field of vision/i
-BLINK_DOWN_RE = /wells up to the surface of your skin and splinters away with a sound like shattering crystal|The flickering shadows around you dissipate|Your Blink spell\b.*dissipat/i
+# Collusion also says "starlit darkness explodes" — that alone is NOT Blink down.
+# Real Blink end is Infomon msgdn: splinter (or bat variant) / flickering shadows.
+BLINK_DOWN_RE = /splinters away with a sound like shattering crystal|A cloud of bats suddenly appear and wing straight for you, disappearing into a fine mist just before impact|The flickering shadows around you dissipate|Your Blink spell\b.*dissipat/i
 BARRIER_UP_RE = /A barrier of force forms around you/i
 BARRIER_DOWN_RE = /The barrier of force around you dissipates/i
 BARRIER_READY_RE = /Focus Barrier spell|barrier of force forms around you/i
@@ -164,8 +173,19 @@ rescue StandardError
   false
 end
 
+# Dialog XML (Active Spells / Effects) lags badly after Blink splinter — often
+# minutes until rest/refresh. Spell.active? follows Infomon msgdn putdown and
+# is the reliable "is it up?" signal. Stream urgent flags override both.
 def spell_up?(spell)
+  spell.active?
+rescue StandardError
+  false
+end
+
+def spell_up_or_dialog?(spell)
   spell.active? || dialog_has?(spell)
+rescue StandardError
+  dialog_has?(spell)
 end
 
 def barrier_recast_too_soon?
@@ -179,14 +199,14 @@ def echo_blink_down!
   return if $mk_last_blink_down_echo && (Time.now - $mk_last_blink_down_echo) < 2
 
   $mk_last_blink_down_echo = Time.now
-  story_echo("Blink DOWN — recasting")
+  story_echo("Blink DOWN - recasting")
 end
 
 def echo_barrier_down!
   return if $mk_last_barrier_down_echo && (Time.now - $mk_last_barrier_down_echo) < 2
 
   $mk_last_barrier_down_echo = Time.now
-  story_echo("Focus Barrier DOWN — recasting")
+  story_echo("Focus Barrier DOWN - recasting")
 end
 
 def mark_blink_up!
@@ -197,6 +217,11 @@ end
 def mark_blink_down!
   $mk_blink_known = false
   $mk_blink_urgent = true
+  begin
+    SPELL_BLINK.putdown if SPELL_BLINK.active?
+  rescue StandardError
+    nil
+  end
   echo_blink_down!
 end
 
@@ -209,6 +234,11 @@ def mark_barrier_down!
   $mk_barrier_known = false
   $mk_barrier_urgent = true
   $mk_last_1216_cast = nil
+  begin
+    SPELL_BARRIER.putdown if SPELL_BARRIER.active?
+  rescue StandardError
+    nil
+  end
   echo_barrier_down!
 end
 
@@ -226,7 +256,7 @@ def blink_down?
 end
 
 def barrier_down?
-  # Stream dissipate wins over Infomon (focus spell often lags "still up").
+  # Stream dissipate / putdown wins; do not trust lagged Active Spells dialog.
   return true if $mk_barrier_urgent || $mk_barrier_known == false
 
   unless spell_up?(SPELL_BARRIER)
