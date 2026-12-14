@@ -417,7 +417,7 @@ end
 def watch_blink_up!(max_wait = ACTIVE_WAIT)
   deadline = Time.now + max_wait
   pause POLL_URGENT until $mk_blink_known == true || spell_up?(SPELL_BLINK) || Time.now >= deadline || cast_blocked_now?
-  if $mk_blink_known == true || spell_up?(SPELL_BLINK)
+  if $mk_blink_known == true || spell_up?(SPELL_BLINK) || spell_up_or_dialog?(SPELL_BLINK)
     mark_blink_up!
     return true
   end
@@ -427,7 +427,7 @@ end
 def watch_barrier_up!(max_wait = ACTIVE_WAIT)
   deadline = Time.now + max_wait
   pause POLL_URGENT until $mk_barrier_known == true || spell_up?(SPELL_BARRIER) || Time.now >= deadline || cast_blocked_now?
-  if $mk_barrier_known == true || spell_up?(SPELL_BARRIER)
+  if $mk_barrier_known == true || spell_up?(SPELL_BARRIER) || spell_up_or_dialog?(SPELL_BARRIER)
     mark_barrier_up!
     return true
   end
@@ -566,22 +566,34 @@ DownstreamHook.remove(hook_id) rescue nil
 DownstreamHook.remove("#{Script.current.name}_blink_watch") rescue nil
 DownstreamHook.add(hook_id, proc do |server_string|
   begin
-    plain = server_string.to_s.gsub(/<[^>]+>/, " ")
+    raw = server_string.to_s
+    plain = raw.gsub(/<[^>]+>/, " ")
 
-    # Inline globals — do not depend on method binding inside the hook.
-    if plain =~ BLINK_AVOID_RE || plain =~ BLINK_DOWN_RE
+    # Inline globals — match raw and stripped (Saga/XML wrappers vary).
+    # Do NOT use "starlit darkness explodes" — that is also Chronomage Collusion.
+    if raw =~ BLINK_DOWN_RE || plain =~ BLINK_DOWN_RE
       $mk_blink_known = false
       $mk_blink_urgent = true
-    elsif plain =~ BLINK_UP_RE
+      begin
+        SPELL_BLINK.putdown if SPELL_BLINK.active?
+      rescue StandardError
+        nil
+      end
+    elsif raw =~ BLINK_UP_RE || plain =~ BLINK_UP_RE
       $mk_blink_known = true
       $mk_blink_urgent = false
     end
 
-    if plain =~ BARRIER_DOWN_RE
+    if raw =~ BARRIER_DOWN_RE || plain =~ BARRIER_DOWN_RE
       $mk_barrier_known = false
       $mk_barrier_urgent = true
       $mk_last_1216_cast = nil
-    elsif plain =~ BARRIER_UP_RE
+      begin
+        SPELL_BARRIER.putdown if SPELL_BARRIER.active?
+      rescue StandardError
+        nil
+      end
+    elsif raw =~ BARRIER_UP_RE || plain =~ BARRIER_UP_RE
       $mk_barrier_known = true
       $mk_barrier_urgent = false
     end
@@ -605,12 +617,13 @@ before_dying do
   DownstreamHook.remove(hook_id) rescue nil
 end
 
-if spell_up?(SPELL_BLINK)
+# Seed from Spell.active? or dialog (dialog OK at login before first drop).
+if spell_up_or_dialog?(SPELL_BLINK)
   mark_blink_up!
 elsif dialogs_populated?
   mark_blink_down!
 end
-if spell_up?(SPELL_BARRIER)
+if spell_up_or_dialog?(SPELL_BARRIER)
   mark_barrier_up!
 elsif dialogs_populated?
   mark_barrier_down!
@@ -619,7 +632,7 @@ end
 $mk_reactive_mode = :off if $mk_reactive_mode.nil?
 $mk_reactive_dirty = true
 sync_reactive!
-story_echo("keeper 0.8.0 active (blink+barrier incant; reactive #{$mk_reactive_mode}).")
+story_echo("keeper 0.8.1 active (blink splinter+active?; barrier; reactive #{$mk_reactive_mode}).")
 
 loop do
   if dead?
