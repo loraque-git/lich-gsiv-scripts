@@ -411,6 +411,160 @@ rescue StandardError => e
   story_echo("reactive sync error: #{e.message}")
 end
 
+def inbound_attack_line?(plain)
+  return false if plain.nil? || plain.empty?
+  return false if plain =~ /\A\s*You\b/
+  return false if plain =~ /\b(?:says|asks|exclaims|whispers),\s*["']/i
+  return false if plain =~ SOCIAL_AT_YOU_RE
+  return false unless plain =~ INBOUND_ATTACK_RE
+
+  true
+end
+
+def note_attacked!
+  $mk_last_attacked = Time.now
+end
+
+def attacked_recently?
+  return false if $mk_last_attacked.nil?
+
+  (Time.now - $mk_last_attacked) <= ATTACK_WINDOW
+end
+
+def attack_age_s
+  return nil if $mk_last_attacked.nil?
+
+  (Time.now - $mk_last_attacked).to_i
+end
+
+def overexerted?
+  Effects::Debuffs.active?("Overexerted")
+rescue StandardError
+  false
+end
+
+# Refuse activation unless we can pay the full stamina and mana cost now.
+# Uses Spell#affordable? plus explicit Char checks so we never fire into
+# a shortfall / Overexerted dump.
+def sigil_affordable?(spell)
+  return false if spell.nil?
+  return false if overexerted?
+
+  stam_need = begin
+    spell.stamina_cost.to_i
+  rescue StandardError
+    0
+  end
+  mana_need = begin
+    spell.mana_cost.to_i
+  rescue StandardError
+    0
+  end
+  stam_have = begin
+    Char.stamina.to_i
+  rescue StandardError
+    0
+  end
+  mana_have = begin
+    Char.mana.to_i
+  rescue StandardError
+    0
+  end
+
+  return false if stam_need > 0 && stam_have < stam_need
+  return false if mana_need > 0 && mana_have < mana_need
+
+  spell.affordable?
+rescue StandardError
+  false
+end
+
+def echo_sigil_skip_resources!(spell)
+  return if $mk_last_sigil_skip_echo && (Time.now - $mk_last_sigil_skip_echo) < 8
+
+  $mk_last_sigil_skip_echo = Time.now
+  stam_need = begin
+    spell.stamina_cost.to_i
+  rescue StandardError
+    "?"
+  end
+  mana_need = begin
+    spell.mana_cost.to_i
+  rescue StandardError
+    "?"
+  end
+  stam_have = begin
+    Char.stamina.to_i
+  rescue StandardError
+    "?"
+  end
+  mana_have = begin
+    Char.mana.to_i
+  rescue StandardError
+    "?"
+  end
+  reason = overexerted? ? "overexerted" : "stam #{stam_have}/#{stam_need} mana #{mana_have}/#{mana_need}"
+  story_echo("skip #{spell.name} — #{reason}")
+end
+
+def cast_protection_sigil!(spell, up_re)
+  return false if cast_blocked_now?
+  return false if spell.active?
+  unless sigil_affordable?(spell)
+    echo_sigil_skip_resources!(spell)
+    return false
+  end
+  return false unless cast_send_ready?
+
+  clear
+  return false unless wait_for_cast_window!
+  return false if cast_blocked_now?
+  return false if spell.active?
+  unless sigil_affordable?(spell)
+    echo_sigil_skip_resources!(spell)
+    return false
+  end
+
+  mark_cast_send!
+  result = dothistimeout(spell.to_s, SIGIL_TIMEOUT, SIGIL_RESULT_RE)
+
+  if result.to_s =~ up_re
+    return true
+  end
+
+  if result.to_s =~ SIGIL_FAIL_RE
+    pause LOW_ENERGY_PAUSE
+    return false
+  end
+
+  return false if pause_for_wait_line(result)
+
+  if result.to_s =~ PREP_REFUSED || result == false || result.nil?
+    pause LOW_ENERGY_PAUSE
+    return false
+  end
+
+  false
+end
+
+# Only while Blink + Barrier are already up, and only if still in the
+# 30s attack window. Re-activate each protection sigil that is down.
+def keep_protection_sigils!
+  return false unless attacked_recently?
+  return false if blink_down? || barrier_down?
+  return false if SPELL_MINOR_PROT.nil? && SPELL_MAJOR_PROT.nil?
+
+  if SPELL_MINOR_PROT && !SPELL_MINOR_PROT.active?
+    cast_protection_sigil!(SPELL_MINOR_PROT, MINOR_PROT_UP_RE)
+  end
+  if SPELL_MAJOR_PROT && !SPELL_MAJOR_PROT.active?
+    cast_protection_sigil!(SPELL_MAJOR_PROT, MAJOR_PROT_UP_RE)
+  end
+  true
+rescue StandardError
+  false
+end
+
 def print_status
   mind = begin
     XMLData.mind_text
@@ -419,8 +573,21 @@ def print_status
   end
   rh = hand_name(GameObj.right_hand)
   lh = hand_name(GameObj.left_hand)
+  attack_s = attacked_recently? ? "#{attack_age_s}s ago" : "none/expired"
+  minor_s = begin
+    SPELL_MINOR_PROT.active? ? "up" : "DOWN"
+  rescue StandardError
+    "?"
+  end
+  major_s = begin
+    SPELL_MAJOR_PROT.active? ? "up" : "DOWN"
+  rescue StandardError
+    "?"
+  end
   story_echo("blink=#{blink_down? ? 'DOWN' : 'up'} barrier=#{barrier_down? ? 'DOWN' : 'up'} " \
              "sympathy=#{$mk_sympathy} fried=#{mind_fried?} mind=#{mind}")
+  story_echo("sigils minor=#{minor_s} major=#{major_s} attacked=#{attack_s} " \
+             "window=#{ATTACK_WINDOW}s")
   story_echo("reactive mode=#{$mk_reactive_mode} running=#{reactive_running?} " \
              "polearm=#{holding_polearm?} hands=[#{rh} / #{lh}]")
 end
@@ -428,6 +595,7 @@ end
 def print_help
   story_echo("usage: ;monks_keeper | kill | status | help | reactive auto|on|off")
   story_echo("reactive defaults to off — barrier/blink come first")
+  story_echo("sigils 9710/9719 keep while attacked in last #{ATTACK_WINDOW}s (stam+mana gated)")
 end
 
 def rt_clear?
@@ -642,6 +810,28 @@ DownstreamHook.add(hook_id, proc do |server_string|
     if plain =~ POLEARM_DRAW_RE || plain =~ POLEARM_STOW_RE
       $mk_reactive_dirty = true
     end
+
+    if inbound_attack_line?(plain)
+      $mk_last_attacked = Time.now
+    end
+
+    if plain =~ MINOR_PROT_DOWN_RE || raw =~ MINOR_PROT_DOWN_RE
+      begin
+        SPELL_MINOR_PROT.putdown if SPELL_MINOR_PROT.active?
+      rescue StandardError
+        nil
+      end
+    elsif plain =~ MINOR_PROT_UP_RE || raw =~ MINOR_PROT_UP_RE
+      # Infomon usually tracks this; no-op beyond ensuring we saw success.
+    end
+
+    if plain =~ MAJOR_PROT_DOWN_RE || raw =~ MAJOR_PROT_DOWN_RE
+      begin
+        SPELL_MAJOR_PROT.putdown if SPELL_MAJOR_PROT.active?
+      rescue StandardError
+        nil
+      end
+    end
   rescue StandardError
     nil
   end
@@ -667,7 +857,7 @@ end
 $mk_reactive_mode = :off if $mk_reactive_mode.nil?
 $mk_reactive_dirty = true
 sync_reactive!
-story_echo("keeper 0.8.1 active (blink splinter+active?; barrier; reactive #{$mk_reactive_mode}).")
+story_echo("keeper 0.9.0 active (blink; barrier; attack-window sigils 9710/9719; reactive #{$mk_reactive_mode}).")
 
 loop do
   if dead?
@@ -702,6 +892,12 @@ loop do
 
   if barrier_down? && can_cast_gap
     cast_barrier_urgent!
+  end
+
+  # Protection sigils only after Blink + Barrier are up, and only while
+  # attacked in the last ATTACK_WINDOW seconds. Stam/mana gated inside.
+  if can_cast_gap && !blink_down? && !barrier_down? && attacked_recently?
+    keep_protection_sigils!
   end
 
   urgent = $mk_blink_urgent || $mk_barrier_urgent || $mk_sympathy
