@@ -1,0 +1,148 @@
+=begin
+
+  One-shot room-wide Sigil of Intimidation (9712).
+
+  Checks stamina and mana for the ROOM cost (15 stam / 10 mana), then
+  fires `sigil of intimidation all` so a standing combat TARGET does not
+  force the cheaper single-target form. Confirms activation from the etch
+  success line, then checks spent stamina/mana to verify room cost landed
+  (single is 10/5; room is 15/10).
+
+  Usage:
+    ;soi                 - room intimidation (stam/mana gated)
+    ;soi help
+
+       creator: loraque (loraque@gmail.com)
+        author: loraque (loraque@gmail.com)
+          game: Gemstone
+          tags: combat, society, sunfist, sigil
+      required: Lich >= 5.12.0
+       version: 0.1.0
+
+  changelog:
+    0.1.0 (2026-12-15)
+      initial room-wide intimidation with stam/mana gate + cost confirm
+
+=end
+
+STAM_NEED = 15
+MANA_NEED = 10
+CMD = "sigil of intimidation all"
+TIMEOUT = 4.0
+
+SUCCESS_RE = /You carefully school your thoughts, focusing on the enhancement of your aspect and bearing, and etch the Sigil of Intimidation in the air before you/i
+FAIL_RE = /muscles ache much too badly|power from your sigil dissipates into the air|sense of calm here nullifies your sigil|don't have enough (?:mana|stamina)|not enough (?:mana|stamina)|don't have the (?:mana|stamina)|What were you referring to|I could not find|You can't do that while|You are still stunned|Roundtime/i
+WAIT_RE = /\.\.\.wait (\d+)|\bWait (\d+) sec/i
+RESULT_RE = Regexp.union(SUCCESS_RE, FAIL_RE, WAIT_RE)
+
+def story_echo(msg)
+  echo "[lich] soi: #{msg}"
+end
+
+arg = Script.current.vars[0].to_s.strip
+if arg =~ /\Ahelp\z/i
+  story_echo("usage: ;soi  — room Sigil of Intimidation (needs #{STAM_NEED} stam / #{MANA_NEED} mana)")
+  story_echo("command: #{CMD}  (ALL avoids single-target when you have a combat target)")
+  exit
+end
+
+if dead?
+  story_echo("skip — dead")
+  exit
+end
+
+if checkstunned || checkwebbed
+  story_echo("skip — stunned/webbed")
+  exit
+end
+
+overexerted = begin
+  Effects::Debuffs.active?("Overexerted")
+rescue StandardError
+  false
+end
+if overexerted
+  story_echo("skip — overexerted")
+  exit
+end
+
+stam = begin
+  Char.stamina.to_i
+rescue StandardError
+  0
+end
+mana = begin
+  Char.mana.to_i
+rescue StandardError
+  0
+end
+
+if stam < STAM_NEED || mana < MANA_NEED
+  story_echo("skip — need #{STAM_NEED} stam / #{MANA_NEED} mana (have #{stam}/#{mana})")
+  exit
+end
+
+waitrt? rescue nil
+waitcastrt? rescue nil
+
+stam_before = begin
+  Char.stamina.to_i
+rescue StandardError
+  stam
+end
+mana_before = begin
+  Char.mana.to_i
+rescue StandardError
+  mana
+end
+
+result = dothistimeout(CMD, TIMEOUT, RESULT_RE)
+
+if result.to_s =~ WAIT_RE
+  secs = [$1, $2].compact.map(&:to_i).max || 1
+  pause [secs, 1].max
+  stam_before = begin
+    Char.stamina.to_i
+  rescue StandardError
+    stam_before
+  end
+  mana_before = begin
+    Char.mana.to_i
+  rescue StandardError
+    mana_before
+  end
+  result = dothistimeout(CMD, TIMEOUT, RESULT_RE)
+end
+
+unless result.to_s =~ SUCCESS_RE
+  if result.to_s =~ FAIL_RE
+    story_echo("failed — #{result.to_s.strip[0, 80]}")
+  elsif result == false || result.nil?
+    story_echo("failed — no response (timeout)")
+  else
+    story_echo("failed — #{result.to_s.strip[0, 80]}")
+  end
+  exit
+end
+
+pause 0.15
+stam_after = begin
+  Char.stamina.to_i
+rescue StandardError
+  stam_before
+end
+mana_after = begin
+  Char.mana.to_i
+rescue StandardError
+  mana_before
+end
+stam_spent = [stam_before - stam_after, 0].max
+mana_spent = [mana_before - mana_after, 0].max
+
+if stam_spent >= STAM_NEED || mana_spent >= MANA_NEED
+  story_echo("room intimidation OK (spent ~#{stam_spent} stam / #{mana_spent} mana)")
+elsif stam_spent >= 10 || mana_spent >= 5
+  story_echo("activated but cost looks single-target (~#{stam_spent}/#{mana_spent}); expected room #{STAM_NEED}/#{MANA_NEED}")
+else
+  story_echo("activated (etch OK); cost unread (~#{stam_spent}/#{mana_spent}) — check if ALL took")
+end
