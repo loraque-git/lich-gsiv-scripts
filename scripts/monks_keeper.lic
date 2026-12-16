@@ -89,7 +89,9 @@ FRIED_BACKOFF = 8
 CAST_SEND_GAP = 0.75
 ACTIVE_WAIT = 3.0
 URGENT_INCANT_TIMEOUT = 2.5
+SIGIL_TIMEOUT = 3.0
 BARRIER_RECAST_GAP = 20 * 60
+ATTACK_WINDOW = 30
 REACTIVE_SCRIPT = "reactive"
 POLEARM_RE = /awl-?pike|naginata/i
 
@@ -112,11 +114,26 @@ SYMPATHY_OFF_RE = /You begin to feel less sympathic|You begin to feel less sympa
 POLEARM_DRAW_RE = /You (?:remove|draw|grab) an? .+?(?:awl-?pike|naginata) from/i
 POLEARM_STOW_RE = /You put an? .+?(?:awl-?pike|naginata) in/i
 
+# Inbound attacks aimed at you (creature swings, bites, bolts, etc.).
+# Social emotes ("waves at you") are excluded. Lines that start with You are
+# your own actions. Room flavor without "you" as the target is ignored.
+INBOUND_ATTACK_RE = /\b(?:at|toward|towards) you\b|\btries to \w+ you\b/i
+SOCIAL_AT_YOU_RE = /\b(?:smiles?|grins?|winks?|nods?|bows?|waves?|glances?|looks?|stares?|gazes?|peers?|laughs?|chuckles?|giggles?|beams?|blinks?|frowns?|scowls?|glares?|pouts?|leers?|snickers?|smirks?|points?|squints?|shrugs?|sighs?|cackles?|grimaces?|blows? a kiss|raises? an eyebrow)(?: \w+ly)? (?:at|toward|towards) you\b/i
+
+MINOR_PROT_UP_RE = /slightly more aware of weak spots in your defenses/i
+MAJOR_PROT_UP_RE = /much more aware of vulnerable spots in your defenses/i
+MINOR_PROT_DOWN_RE = /heightened awareness of your own defensive weaknesses fades away/i
+MAJOR_PROT_DOWN_RE = /heightened awareness of your own vulnerabilities fades away/i
+SIGIL_FAIL_RE = /muscles ache much too badly|power from your sigil dissipates into the air|don't have enough (?:mana|stamina)|not enough (?:mana|stamina)|don't have the (?:mana|stamina)/i
+
 BLINK_INCANT_RE = Regexp.union(BLINK_UP_RE, SPELL_READY_RE, PREP_REFUSED, WAIT_LINE_RE, ALREADY_PREPARED_RE)
 BARRIER_INCANT_RE = Regexp.union(BARRIER_UP_RE, SPELL_READY_RE, PREP_REFUSED, WAIT_LINE_RE, ALREADY_PREPARED_RE)
+SIGIL_RESULT_RE = Regexp.union(MINOR_PROT_UP_RE, MAJOR_PROT_UP_RE, SIGIL_FAIL_RE, WAIT_LINE_RE, PREP_REFUSED)
 
 SPELL_BLINK = Spell[1215]
 SPELL_BARRIER = Spell[1216]
+SPELL_MINOR_PROT = Spell[9710]
+SPELL_MAJOR_PROT = Spell[9719]
 
 $mk_last_1216_cast = nil
 $mk_blink_known = nil
@@ -131,6 +148,8 @@ $mk_reactive_desired = nil
 $mk_reactive_dirty = true
 $mk_last_barrier_down_echo = nil
 $mk_last_blink_down_echo = nil
+$mk_last_attacked = nil
+$mk_last_sigil_skip_echo = nil
 
 def story_echo(msg)
   echo "[lich] monks_keeper: #{msg}"
