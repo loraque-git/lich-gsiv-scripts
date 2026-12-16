@@ -13,8 +13,17 @@
 
   Fried mind skips casts and backs off; urgency stays armed.
 
+  When attacked in the last 30 seconds, also keeps Guardians of Sunfist
+  Sigil of Minor Protection (9710) and Sigil of Major Protection (9719)
+  up. Re-activates only while down + still in the attack window. Never
+  activates without enough stamina and mana for that sigil's full cost.
+  Blink and Barrier always take priority over sigils.
+
   Reactive toggle is OPTIONAL and OFF by default (barrier/blink matter more).
     ;monks_keeper reactive auto|on|off
+
+  If signore also has 9710/9719 enabled, disable them there so only the
+  keeper owns attack-window keep (;signore --disable 9710 / 9719).
 
   Usage:
     ;monks_keeper                 - start (reactive off)
@@ -22,7 +31,7 @@
     ;monks_keeper reactive auto   - polearm off / unarmed on
     ;monks_keeper reactive on     - always keep reactive running
     ;monks_keeper reactive off    - always keep reactive stopped (default)
-    ;monks_keeper status          - print blink / barrier / reactive / mind
+    ;monks_keeper status          - print blink / barrier / sigils / reactive / mind
     ;monks_keeper help
 
        creator: loraque (loraque@gmail.com)
@@ -30,9 +39,16 @@
           game: Gemstone
           tags: monk, magic, utility
       required: Lich >= 5.12.0
-       version: 0.8.1
+       version: 0.9.0
 
   changelog:
+    0.9.0 (2026-12-15)
+      Attack-window keep for Sigil of Minor Protection (9710) and Sigil of
+        Major Protection (9719): activate while down if attacked in last 30s
+      DownstreamHook stamps inbound attacks; fade lines putdown Infomon
+      Explicit stamina + mana affordability gate before each activation
+        (Spell#affordable? plus Char.stamina/mana >= cost; skip Overexerted)
+      Sigils only after Blink and Barrier are up — never starve those
     0.8.1 (2026-12-14)
       Blink detection: do NOT mark down on "starlit darkness explodes" alone —
         Chronomage Collusion uses the same line (hit still lands, no splinter).
