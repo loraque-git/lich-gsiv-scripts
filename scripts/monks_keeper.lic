@@ -13,30 +13,30 @@
 
   Fried mind skips casts and backs off; urgency stays armed.
 
-  When attacked in the last 30 seconds, also keeps Guardians of Sunfist
-  Sigil of Major Protection (9719) by default. Sigil of Minor Protection
-  (9710) is available but OFF by default. Re-activates only while down +
-  still in the attack window. Never activates without enough stamina and
-  mana for that sigil's full cost. Blink and Barrier always take priority
-  over sigils.
+  Optional attack-window keep for Guardians of Sunfist Sigil of Major
+  Protection (9719) and Sigil of Minor Protection (9710). Both OFF by
+  default — enable when you can afford the upkeep. Re-activates only while
+  down + still in the attack window. Never activates without enough stamina
+  and mana for that sigil's full cost. Blink and Barrier always take
+  priority over sigils.
 
   Reactive toggle is OPTIONAL and OFF by default (barrier/blink matter more).
     ;monks_keeper reactive auto|on|off
-  Protection sigil toggles:
-    ;monks_keeper major on|off     - Major Protection keep (default on)
-    ;monks_keeper minor on|off     - Minor Protection keep (default off)
+  Protection sigil toggles (both default off):
+    ;monks_keeper major on|off     - Major Protection keep
+    ;monks_keeper minor on|off     - Minor Protection keep
 
   If signore also has 9710/9719 enabled, disable them there so only the
   keeper owns attack-window keep (;signore --disable 9710 / 9719).
 
   Usage:
-    ;monks_keeper                 - start (reactive off; major sigil on)
+    ;monks_keeper                 - start (reactive off; sigil keeps off)
     ;monks_keeper kill            - stop (or ;kill monks_keeper)
     ;monks_keeper reactive auto   - polearm off / unarmed on
     ;monks_keeper reactive on     - always keep reactive running
     ;monks_keeper reactive off    - always keep reactive stopped (default)
-    ;monks_keeper major on|off    - Major Protection attack-window keep
-    ;monks_keeper minor on|off    - Minor Protection attack-window keep
+    ;monks_keeper major on|off    - Major Protection attack-window keep (default off)
+    ;monks_keeper minor on|off    - Minor Protection attack-window keep (default off)
     ;monks_keeper status          - print blink / barrier / sigils / reactive / mind
     ;monks_keeper help
 
@@ -45,9 +45,12 @@
           game: Gemstone
           tags: monk, magic, utility
       required: Lich >= 5.12.0
-       version: 0.9.1
+       version: 0.9.2
 
   changelog:
+    0.9.2 (2026-12-15)
+      Major Protection keep defaults OFF (same as minor) — no sigil upkeep
+        until ;monks_keeper major on / minor on
     0.9.1 (2026-12-15)
       Major Protection (9719) keep ON by default; Minor (9710) OFF by default
       ;monks_keeper major on|off and ;monks_keeper minor on|off toggles
@@ -160,7 +163,7 @@ $mk_last_blink_down_echo = nil
 $mk_last_attacked = nil
 $mk_last_sigil_skip_echo = nil
 $mk_sigil_minor = false
-$mk_sigil_major = true
+$mk_sigil_major = false
 
 def story_echo(msg)
   echo "[lich] monks_keeper: #{msg}"
@@ -560,7 +563,7 @@ end
 
 # Only while Blink + Barrier are already up, and only if still in the
 # 30s attack window. Re-activate each enabled protection sigil that is down.
-# Major defaults on; minor defaults off ($mk_sigil_major / $mk_sigil_minor).
+# Both keeps default off ($mk_sigil_major / $mk_sigil_minor).
 def keep_protection_sigils!
   return false unless attacked_recently?
   return false if blink_down? || barrier_down?
@@ -608,7 +611,7 @@ end
 def print_help
   story_echo("usage: ;monks_keeper | kill | status | help | reactive auto|on|off | major on|off | minor on|off")
   story_echo("reactive defaults to off — barrier/blink come first")
-  story_echo("major protection keep defaults on; minor defaults off (attack window #{ATTACK_WINDOW}s, stam+mana gated)")
+  story_echo("major/minor protection keep both default off (attack window #{ATTACK_WINDOW}s, stam+mana gated)")
 end
 
 def set_sigil_keep!(which, mode)
@@ -898,11 +901,13 @@ elsif dialogs_populated?
 end
 
 $mk_reactive_mode = :off if $mk_reactive_mode.nil?
-$mk_sigil_minor = false if $mk_sigil_minor.nil?
-$mk_sigil_major = true if $mk_sigil_major.nil?
+# Force both off on start so a prior session's $mk_sigil_major=true does not
+# keep burning stam/mana after an upgrade that defaults them off.
+$mk_sigil_minor = false
+$mk_sigil_major = false
 $mk_reactive_dirty = true
 sync_reactive!
-story_echo("keeper 0.9.1 active (blink; barrier; major-sigil=#{$mk_sigil_major ? 'on' : 'off'} minor-sigil=#{$mk_sigil_minor ? 'on' : 'off'}; reactive #{$mk_reactive_mode}).")
+story_echo("keeper 0.9.2 active (blink; barrier; major-sigil=off minor-sigil=off; reactive #{$mk_reactive_mode}).")
 
 loop do
   if dead?
@@ -941,7 +946,7 @@ loop do
 
   # Protection sigils only after Blink + Barrier are up, and only while
   # attacked in the last ATTACK_WINDOW seconds. Stam/mana gated inside.
-  # Major keep defaults on; minor defaults off.
+  # Protection keeps default off until ;monks_keeper major/minor on.
   if can_cast_gap && !blink_down? && !barrier_down? && attacked_recently? &&
      ($mk_sigil_major || $mk_sigil_minor)
     keep_protection_sigils!
